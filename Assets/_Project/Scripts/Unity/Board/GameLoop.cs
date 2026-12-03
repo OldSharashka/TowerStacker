@@ -16,6 +16,7 @@ namespace Tower.Unity.View
         public PlanetMeshBuilder Planet;
         public PlanetSpin Spin;
         public Camera Cam;
+        [SerializeField] private PlanetArtPresentation art;
 
         [Header("一局参数")]
         public ulong Seed = 20261110UL;
@@ -120,18 +121,18 @@ namespace Tower.Unity.View
             if (Spin == null) Spin = gameObject.AddComponent<PlanetSpin>();   // 白盒期自动挂，省得手动配
             if (Cam == null) Cam = Camera.main;
 
-            Canvas canvas = UiFactory.EnsureCanvas();
-            if (canvas != null)
+            RectTransform uiRoot = UiFactory.EnsureUiRoot();
+            if (uiRoot != null)
             {
-                _tray = DiceTrayView.Create(canvas.transform);
+                _tray = DiceTrayView.Create(uiRoot, art != null ? art.BuildingIcon : (Func<int, Sprite>)null);
                 _tray.RerollClicked += OnRerollClicked;
-                _ghost = DragGhostView.Create(canvas.transform);
-                _hud = HudView.Create(canvas.transform);
-                _result = ResultPanelView.Create(canvas.transform);
+                _ghost = DragGhostView.Create(uiRoot);
+                _hud = HudView.Create(uiRoot);
+                _result = ResultPanelView.Create(uiRoot);
                 _result.RestartSameClicked += RestartSameSeed;
                 _result.RestartNewClicked += RestartNewSeed;
 
-                _debug = DebugPanelView.Create(canvas.transform);
+                _debug = DebugPanelView.Create(uiRoot);
                 _debug.ForceDieClicked += OnDebugForceDie;
                 _debug.SkipTurnClicked += OnDebugSkipTurn;
                 _debug.FillBoardClicked += OnDebugFillBoard;
@@ -142,10 +143,10 @@ namespace Tower.Unity.View
                 _debug.PopupDelta += OnDebugPopupDelta;
                 _debug.NetViewClicked += OnDebugToggleNet;
 
-                _net = NetView.Create(canvas.transform);
+                _net = NetView.Create(uiRoot);
 
-                _cardBar = CardBarView.Create(canvas.transform);
-                _cardChoice = CardChoiceView.Create(canvas.transform);
+                _cardBar = CardBarView.Create(uiRoot);
+                _cardChoice = CardChoiceView.Create(uiRoot);
                 _cardChoice.CardPicked += OnCardPicked;
                 _cardChoice.CardReplaced += OnCardReplaced;
             }
@@ -221,6 +222,7 @@ namespace Tower.Unity.View
             _run.RunFinished += OnRunFinished;
 
             if (Planet != null) Planet.ResetAll();
+            if (art != null) art.ResetArt();
             _run.Start();
         }
 
@@ -310,7 +312,25 @@ namespace Tower.Unity.View
                 return;
             }
 
+            ZoomCamera(Input.mouseScrollDelta.y);
             UpdateMouseHover(mouse);
+        }
+
+        private void ZoomCamera(float scroll)
+        {
+            if (scroll == 0f || Cam == null || Planet == null) return;
+
+            Transform cameraTransform = Cam.transform;
+            Vector3 center = Planet.transform.position;
+            Vector3 offset = cameraTransform.position - center;
+            float distance = offset.magnitude;
+            if (distance <= Mathf.Epsilon) return;
+
+            float radius = Planet.transform.TransformVector(Vector3.right * Planet.radius).magnitude;
+            float closest = Mathf.Max(radius * 2.2f, radius + Cam.nearClipPlane);
+            float farthest = Mathf.Max(closest, radius * 6f);
+            float zoomDistance = Mathf.Clamp(distance * Mathf.Pow(0.91f, scroll), closest, farthest);
+            cameraTransform.position = center + offset * (zoomDistance / distance);
         }
 
         private void OnPress(Vector2 mouse)
@@ -417,7 +437,8 @@ namespace Tower.Unity.View
 
             if (_ghost != null)
             {
-                _ghost.Show(_run.Dice[_dragDie]);
+                int value = _run.Dice[_dragDie];
+                _ghost.Show(value, art != null ? art.BuildingIcon(value) : null);
                 _ghost.SetPosition(mouse);
             }
 
@@ -640,7 +661,7 @@ namespace Tower.Unity.View
             }
             else
             {
-                hint = "拖左下角的骰子到格子里";
+                hint = HudView.PlacementHint;
             }
 
             _hud.SetHint(hint);
@@ -709,6 +730,7 @@ namespace Tower.Unity.View
             if (Cam == null) return -1;
 
             Ray ray = Cam.ScreenPointToRay(screenPosition);
+            if (art != null) return art.Pick(ray);
             if (!Physics.Raycast(ray, out RaycastHit hit, 100f)) return -1;
 
             CellView view = hit.collider.GetComponentInParent<CellView>();
@@ -762,6 +784,7 @@ namespace Tower.Unity.View
             if (_run == null || _run.Phase == TurnPhase.RunEnded) return;
 
             if (Planet != null) Planet.HighlightRegion(_run.CurrentFace);
+            if (art != null) art.HighlightRegion(_run.CurrentFace);
             if (Spin != null) Spin.FocusFace(_run.CurrentFace, Cam);
 
             RefreshTray();
@@ -782,6 +805,7 @@ namespace Tower.Unity.View
                 Planet.HighlightRegion(_run.CurrentFace);
             }
 
+            if (art != null) art.Place(result);
             RefreshTray();
             if (_hud != null)
             {
@@ -797,7 +821,8 @@ namespace Tower.Unity.View
                 if (source == null || source.Face == null) continue;
 
                 bool fromCard = contribution.RuleId != null && contribution.RuleId.StartsWith("C.");
-                SpawnFloating(source.Face.bounds.center, $"+{contribution.Amount}",
+                var origin = art != null && source.Label != null ? source.Label.transform.position : source.Face.bounds.center;
+                SpawnFloating(origin, $"+{contribution.Amount}",
                     fromCard ? new Color(0.88f, 0.66f, 1f) : new Color(1f, 0.93f, 0.65f), delay);
                 delay += popupInterval;
             }
@@ -830,6 +855,7 @@ namespace Tower.Unity.View
 
             if (_cardChoice != null) _cardChoice.Hide();
             if (Planet != null) Planet.HighlightRegion(null);
+            if (art != null) art.HighlightRegion(null);
             RefreshTray();
 
             int bestScore = 0;
@@ -1013,6 +1039,7 @@ namespace Tower.Unity.View
         {
             var go = new GameObject("Fx");
             go.transform.position = worldPos;
+            if (art != null) go.transform.localScale = Vector3.one * art.WorldScale;
 
             var tmp = go.AddComponent<TextMeshPro>();
             if (Planet != null && Planet.font != null) tmp.font = Planet.font;
@@ -1059,8 +1086,9 @@ namespace Tower.Unity.View
 
                 // 「跳一下」：快速上浮 + 由大缩小 + 后段淡出
                 float pop = 1f - t;
-                f.Go.transform.position = f.Origin + Vector3.up * (0.18f * pop * pop + 0.06f * t);
-                f.Go.transform.localScale = Vector3.one * (0.75f + 0.55f * pop);
+                float scale = art != null ? art.WorldScale : 1f;
+                f.Go.transform.position = f.Origin + Vector3.up * (scale * (0.18f * pop * pop + 0.06f * t));
+                f.Go.transform.localScale = Vector3.one * (scale * (0.75f + 0.55f * pop));
 
                 Color c = f.BaseColor;
                 c.a = t < 0.55f ? 1f : 1f - (t - 0.55f) / 0.45f;

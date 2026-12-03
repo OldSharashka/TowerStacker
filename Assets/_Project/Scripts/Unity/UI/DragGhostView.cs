@@ -15,6 +15,7 @@ namespace Tower.Unity.View
 
         private RectTransform _rect;
         private Image _body;
+        private Image _icon;
         private TextMeshProUGUI _value;
 
         private bool _flying;
@@ -46,27 +47,46 @@ namespace Tower.Unity.View
             _rect.sizeDelta = new Vector2(76f, 76f);
 
             _body = UiFactory.CreateImage(transform, "Body", ValidBody, false);
+            _icon = UiFactory.CreateBuildingIcon(transform);
             _value = UiFactory.CreateText(transform, "Value", "1", 44f, TextDark, TextAlignmentOptions.Center);
             _value.fontStyle = FontStyles.Bold;
 
             gameObject.SetActive(false);
         }
 
-        public void Show(int value)
+        public void Show(int value, Sprite icon = null)
         {
             _flying = false;
             gameObject.SetActive(true);
             _value.text = value.ToString();
+            _icon.sprite = icon;
+            _icon.enabled = icon != null;
+            _value.enabled = icon == null;
             SetValid(true);
             transform.localScale = Vector3.one * 0.85f;
             transform.SetAsLastSibling();
         }
 
-        /// <summary>屏幕坐标（Overlay 画布的 world 坐标就是屏幕像素）。</summary>
+        /// <summary>跟随屏幕指针，同时让拖拽影子留在安全区内。</summary>
         public void SetPosition(Vector2 screenPosition)
         {
             if (_flying) return;
-            _rect.position = screenPosition;
+            MoveToScreenPoint(screenPosition);
+        }
+
+        private void MoveToScreenPoint(Vector2 screenPosition)
+        {
+            var parent = (RectTransform)_rect.parent;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, screenPosition, null, out var point))
+                return;
+
+            var bounds = parent.rect;
+            var halfSize = _rect.rect.size * _rect.localScale.x * 0.5f;
+            float halfWidth = Mathf.Min(halfSize.x, bounds.width * 0.5f);
+            float halfHeight = Mathf.Min(halfSize.y, bounds.height * 0.5f);
+            _rect.localPosition = new Vector3(
+                Mathf.Clamp(point.x, bounds.xMin + halfWidth, bounds.xMax - halfWidth),
+                Mathf.Clamp(point.y, bounds.yMin + halfHeight, bounds.yMax - halfHeight), 0f);
         }
 
         public void SetValid(bool valid)
@@ -98,8 +118,8 @@ namespace Tower.Unity.View
             float t = Mathf.Clamp01(_flyElapsed / FlyDuration);
             float eased = 1f - (1f - t) * (1f - t);
 
-            _rect.position = Vector2.Lerp(_flyFrom, _flyTo, eased);
             transform.localScale = Vector3.one * Mathf.Lerp(0.85f, 0.45f, eased);
+            MoveToScreenPoint(Vector2.Lerp(_flyFrom, _flyTo, eased));
 
             if (t >= 1f) Hide();
         }

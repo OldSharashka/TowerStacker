@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3607bc3707ec6421ebdc076e0f020121, type: 3}
+  m_Name: BuildingTypes
+  m_EditorClassIdentifier: 
+  ModuleMap: {fileID: 4900000, guid: b0f3e77eb003e46a98be525f158c5863, type: 3}
+  ModulePrefabs:
+  - {fileID: 3851438355579570514, guid: 8dbd0413bda91344081d39614eb32871, type: 3}
+  - {fileID: 945524739502609809, guid: 185d14d39a75e2b47bfa983e013dc976, type: 3}
+  - {fileID: 7211492927352080187, guid: 58936a8ddf234c946b1d8ff8859331e1, type: 3}
+  - {fileID: 6735754164771607538, guid: 5ac107b2cc3dd854db4bc6b222dfc3ae, type: 3}
+  - {fileID: 5029261895569433675, guid: e6c39522d7701f642861cf37871306e9, type: 3}
+  - {fileID: 7145901319704244762, guid: 69470ed6316dc91489c14af3ce131738, type: 3}
+  - {fileID: 556870025688260527, guid: 6ea129086774e9c4cba70973c9c32d4f, type: 3}
+  - {fileID: 2949733055569243308, guid: 7da4dd4954e695a468381e8fd19b8dde, type: 3}
+  - {fileID: 300565144487799109, guid: f153483d1a9709d4c998e160d1cf4865, type: 3}
+  - {fileID: 3275505936276535910, guid: 37693e93e7a80074ab15d83a5ed2bfff, type: 3}
+  - {fileID: 7968891272382049576, guid: 168451038cbfe0343b08fb98441510cd, type: 3}
+  - {fileID: 3425449592298897718, guid: 43f16ba8ccb24e44f83d735c8f2b1ab6, type: 3}
+  - {fileID: 5782236021423025392, guid: 3b7ece5996c982b4ea0e36f2c2be6f28, type: 3}
+  - {fileID: 8689487051940954169, guid: 0bb8140f53233114a9520307818c1c7f, type: 3}
+  - {fileID: 4938547709391019083, guid: 17f563f7c052aff4b8e2b8b8556df936, type: 3}
+  - {fileID: 5441646654366924553, guid: 5a0eadb6687eda1449ae659e58ae2f4a, type: 3}
+  - {fileID: 3247105624876479641, guid: 20334f413d44fee4eb8f8dbcf2035883, type: 3}
+  - {fileID: 514428491760242140, guid: 2b2937ce391349b478b04dc5a1314b52, type: 3}
+  - {fileID: 4974074087859302384, guid: ffcf986d2f4455f47a719652d26648ed, type: 3}
+  - {fileID: 1660350347020765707, guid: 3551594e770b2944192ac9e5550c6f3e, type: 3}
+  - {fileID: 5987042209261209725, guid: 90d5f7738e883034786e2424bf08c992, type: 3}
+  - {fileID: 5476226117497026870, guid: 332dc7cebd8eeba4c89d346bc0f30ad1, type: 3}
+  - {fileID: 8051670215707726666, guid: 42ff91899ee05984996ba7194386334c, type: 3}
+  TypeMaterials:
+  - {fileID: 2100000, guid: b658ecb2a18b59947af83c0b5bbd783d, type: 2}
+  - {fileID: 2100000, guid: 03d525bec535f4fc3b98e7278aa3d956, type: 2}
+  - {fileID: 2100000, guid: dc9d13306c2934c0684802f6613d8b1e, type: 2}
+  TypeIcons:
+  - {fileID: 21300000, guid: 618fad98e6dfb4f32a56a328bce7ee55, type: 3}
+  - {fileID: 21300000, guid: 00d4a498bd4994a6ca6f7b1c1743aaf0, type: 3}
+  - {fileID: 21300000, guid: d3922a21d62ce4ecca6395fcd3e7e200, type: 3}
+  SeamMaterial: {fileID: 2100000, guid: 5ed622e5225bb4a76aa5298673610181, type: 2}
+  WindowLight: {fileID: 5239003365033861971, guid: 156c65bb2696b12419b4878e6a39bffe, type: 3}

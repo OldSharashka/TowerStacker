@@ -15,6 +15,7 @@ namespace Tower.Unity.View
         public Renderer Face => _face;
 
         private MaterialPropertyBlock _block;
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int ColorId = Shader.PropertyToID("_Color");
 
         public void Bind(int cellId, Renderer face, TextMeshPro label)
@@ -31,6 +32,7 @@ namespace Tower.Unity.View
 
             _face.GetPropertyBlock(_block);
             _block.SetColor(ColorId, color);
+            _block.SetColor(BaseColorId, color);
             _face.SetPropertyBlock(_block);
         }
 

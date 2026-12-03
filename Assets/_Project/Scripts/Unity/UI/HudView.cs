@@ -13,11 +13,16 @@ namespace Tower.Unity.View
     public sealed class HudView : MonoBehaviour
     {
         private const float PanelWidth = 440f;
+        private const float StatusPanelHeight = 176f;
         private const float BarWidth = 408f;
+        internal const string PlacementHint = "从下方面板拖到格子里";
 
         private Text _turn;
         private Text _score;
         private Text _region;
+        private Text _playRules;
+        private Text _scoringRules;
+        private TowerRun _rulesRun;
         private Text _hint;
         private Text _message;
         private Text _log;
@@ -54,7 +59,7 @@ namespace Tower.Unity.View
             RectTransform panel = UiFactory.CreateRect(
                 transform, "Panel",
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(24f, -24f), new Vector2(PanelWidth, 176f));
+                new Vector2(24f, -24f), new Vector2(PanelWidth, StatusPanelHeight));
             UiFactory.CreateImage(panel, "Bg", PanelColor, false);
 
             UiFactory.CreateLabel(panel, "Title", "高塔堆叠者 · 白盒", 17, TextDim, TextAnchor.MiddleLeft,
@@ -82,14 +87,16 @@ namespace Tower.Unity.View
             _region = UiFactory.CreateLabel(panel, "Region", "区域 FRONT · 剩 9 格 · 重掷 1", 17, TextDim, TextAnchor.MiddleLeft,
                 new Vector2(16f, -130f), new Vector2(PanelWidth - 32f, 24f));
 
+            BuildRulesPanel(panel);
+
             _hint = UiFactory.CreateLabel(
-                transform, "Hint", "拖左下角的骰子到格子里", 22, TextMain, TextAnchor.MiddleCenter,
+                transform, "Hint", PlacementHint, 22, TextMain, TextAnchor.MiddleCenter,
                 Vector2.zero, new Vector2(1200f, 32f));
             RectTransform hintRect = _hint.rectTransform;
             hintRect.anchorMin = new Vector2(0.5f, 0f);
             hintRect.anchorMax = new Vector2(0.5f, 0f);
             hintRect.pivot = new Vector2(0.5f, 0f);
-            hintRect.anchoredPosition = new Vector2(0f, 200f);
+            hintRect.anchoredPosition = new Vector2(0f, DiceTrayView.TopOffset + 44f);
 
             _message = UiFactory.CreateLabel(
                 transform, "Message", string.Empty, 22, new Color(1f, 0.78f, 0.45f), TextAnchor.MiddleCenter,
@@ -98,7 +105,7 @@ namespace Tower.Unity.View
             messageRect.anchorMin = new Vector2(0.5f, 0f);
             messageRect.anchorMax = new Vector2(0.5f, 0f);
             messageRect.pivot = new Vector2(0.5f, 0f);
-            messageRect.anchoredPosition = new Vector2(0f, 168f);
+            messageRect.anchoredPosition = new Vector2(0f, DiceTrayView.TopOffset + 12f);
 
             _log = UiFactory.CreateLabel(
                 transform, "Log", string.Empty, 16, TextDim, TextAnchor.LowerRight,
@@ -110,10 +117,48 @@ namespace Tower.Unity.View
             logRect.anchoredPosition = new Vector2(-24f, 24f);
         }
 
+        private void BuildRulesPanel(RectTransform statusPanel)
+        {
+            RectTransform panel = UiFactory.CreateRect(
+                transform, "Rules",
+                statusPanel.anchorMin, statusPanel.anchorMax, statusPanel.pivot,
+                statusPanel.anchoredPosition + Vector2.down * (StatusPanelHeight + 10f),
+                new Vector2(PanelWidth, 202f));
+            UiFactory.CreateImage(panel, "Bg", PanelColor, false);
+
+            float textWidth = PanelWidth - 32f;
+            UiFactory.CreateLabel(panel, "PlayTitle", "游戏规则", 19, BarFillColor, TextAnchor.MiddleLeft,
+                new Vector2(16f, -10f), new Vector2(textWidth, 24f));
+            _playRules = UiFactory.CreateLabel(panel, "PlayRules", string.Empty, 17, TextMain, TextAnchor.UpperLeft,
+                new Vector2(16f, -36f), new Vector2(textWidth, 60f));
+
+            UiFactory.CreateLabel(panel, "ScoringTitle", "基础计分", 19, BarFillColor, TextAnchor.MiddleLeft,
+                new Vector2(16f, -100f), new Vector2(textWidth, 24f));
+            _scoringRules = UiFactory.CreateLabel(panel, "ScoringRules", string.Empty, 17, TextMain, TextAnchor.UpperLeft,
+                new Vector2(16f, -126f), new Vector2(textWidth, 60f));
+        }
+
+        private void RefreshRules(TowerRun run)
+        {
+            if (_rulesRun == run) return;
+
+            _rulesRun = run;
+            _playRules.text =
+                $"每回合依次在星球的高亮面放 {run.Settings.DicePerTurn} 栋建筑。\n" +
+                $"首栋放下前可整组重掷 {run.Settings.RerollsPerTurn} 次。\n" +
+                "星球铺满后达到目标分数即获胜。";
+            _scoringRules.text =
+                $"同类建筑边相邻 +{run.Scoring.EdgeSamePoints}，异类建筑角相邻 +{run.Scoring.DiagDiffPoints}。\n" +
+                "逐个计分，跨面也算。\n" +
+                "每3回合进行一次规则卡牌选择。";
+        }
+
         /// <summary>每回合/每次落子后刷新。pending 时显示刚打完的那一回合（Core 已经切到下回合了）。</summary>
         public void Refresh(TowerRun run, bool pending, FaceId lastFace, int lastDiceCount)
         {
             if (run == null) return;
+
+            RefreshRules(run);
 
             int turnNumber = pending ? Mathf.Max(1, run.State.TurnIndex) : run.State.TurnIndex + 1;
             turnNumber = Mathf.Clamp(turnNumber, 1, run.Settings.TurnsPerRun);

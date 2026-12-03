@@ -7,7 +7,7 @@ using UnityEngine.UI;
 namespace Tower.Unity.View
 {
     /// <summary>
-    /// 左下角骰子托盘（开发文档 3.7.3）：3 个骰位 + 重掷按钮 + 区域标题。
+    /// 底部骰子托盘：3 个骰位 + 重掷按钮 + 区域标题。
     /// 只负责「长什么样、鼠标点到了谁」，不参与任何规则判断。
     /// 文字只用数字和 ASCII：白盒默认字体没有中文字形，中文说明留在 HUD 里。
     /// </summary>
@@ -16,6 +16,8 @@ namespace Tower.Unity.View
         private const int SlotCount = 3;
         private const float PanelWidth = 220f;
         private const float PanelHeight = 148f;
+        private const float BottomMargin = 28f;
+        internal const float TopOffset = BottomMargin + PanelHeight;
         private const float SlotSize = 60f;
         private const float SlotGap = 8f;
         private const float Pad = 12f;
@@ -27,6 +29,8 @@ namespace Tower.Unity.View
 
         private readonly RectTransform[] _slots = new RectTransform[SlotCount];
         private readonly Image[] _bodies = new Image[SlotCount];
+        private readonly Image[] _icons = new Image[SlotCount];
+        private Func<int, Sprite> _buildingIcon;
         private readonly Image[] _borders = new Image[SlotCount];
         private readonly TextMeshProUGUI[] _texts = new TextMeshProUGUI[SlotCount];
 
@@ -44,12 +48,13 @@ namespace Tower.Unity.View
         private static readonly Color BorderNone = new Color(0f, 0f, 0f, 0f);
         private static readonly Color ButtonColor = new Color(0.22f, 0.24f, 0.31f);
 
-        public static DiceTrayView Create(Transform canvasRoot)
+        public static DiceTrayView Create(Transform canvasRoot, Func<int, Sprite> buildingIcon = null)
         {
             var go = new GameObject("DiceTray", typeof(RectTransform));
             go.transform.SetParent(canvasRoot, false);
 
             var view = go.AddComponent<DiceTrayView>();
+            view._buildingIcon = buildingIcon;
             view.Build();
             return view;
         }
@@ -57,10 +62,11 @@ namespace Tower.Unity.View
         private void Build()
         {
             _panel = GetComponent<RectTransform>();
-            _panel.anchorMin = Vector2.zero;
-            _panel.anchorMax = Vector2.zero;
-            _panel.pivot = Vector2.zero;
-            _panel.anchoredPosition = new Vector2(28f, 28f);
+            var bottomCenter = new Vector2(0.5f, 0f);
+            _panel.anchorMin = bottomCenter;
+            _panel.anchorMax = bottomCenter;
+            _panel.pivot = bottomCenter;
+            _panel.anchoredPosition = new Vector2(0f, BottomMargin);
             _panel.sizeDelta = new Vector2(PanelWidth, PanelHeight);
 
             Image background = UiFactory.CreateImage(_panel, "Bg", PanelColor, true);
@@ -90,6 +96,7 @@ namespace Tower.Unity.View
 
                 Image body = UiFactory.CreateImage(slot, "Body", BodyPending, false);
                 _bodies[i] = body;
+                if (_buildingIcon != null) _icons[i] = UiFactory.CreateBuildingIcon(slot);
 
                 _texts[i] = UiFactory.CreateText(slot, "Value", "1", 30f, TextDark,
                     TextAlignmentOptions.Center);
@@ -132,6 +139,15 @@ namespace Tower.Unity.View
                 bool isCurrent = placing && hasDie && i == current;
 
                 _bodies[i].color = used ? BodyUsed : (isCurrent ? BodyCurrent : BodyPending);
+                if (_icons[i] != null)
+                {
+                    var icon = hasDie ? _buildingIcon(run.Dice[i]) : null;
+                    _icons[i].sprite = icon;
+                    _icons[i].enabled = icon != null;
+                    _icons[i].color = new Color(1f, 1f, 1f, used ? .35f : isCurrent ? 1f : .82f);
+                    _texts[i].enabled = icon == null;
+                }
+
                 _texts[i].text = hasDie ? run.Dice[i].ToString() : "-";
                 _texts[i].color = used ? TextDim : TextDark;
                 _texts[i].fontStyle = isCurrent ? FontStyles.Bold : FontStyles.Normal;

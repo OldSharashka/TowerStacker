@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Tower.Unity.View
 {
     /// <summary>
-    /// 球体朝向：手动拖动旋转 + 回合自动转场。相机固定不动，只转球。
+    /// 球体朝向：手动拖动旋转 + 回合自动转场。旋转时以相机方向为参照，只转球。
     /// 两个动作共用一个 rotation，避免"相机和球各转一半"的错位。
     /// </summary>
     [DisallowMultipleComponent]

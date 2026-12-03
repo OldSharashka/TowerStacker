@@ -11,27 +11,30 @@ namespace Tower.Unity.View
     /// </summary>
     internal static class UiFactory
     {
-        public static Canvas EnsureCanvas()
+        public static RectTransform EnsureUiRoot()
         {
-            Canvas existing = Object.FindObjectOfType<Canvas>();
-            if (existing != null)
+            var canvas = Object.FindObjectOfType<Canvas>();
+            if (canvas == null)
             {
-                EnsureEventSystem();
-                return existing;
+                var go = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+                canvas = go.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             }
 
-            var go = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            var canvas = go.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-
-            var scaler = go.GetComponent<CanvasScaler>();
+            var scaler = canvas.GetComponent<CanvasScaler>();
+            if (scaler == null) scaler = canvas.gameObject.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
             EnsureEventSystem();
-            return canvas;
+            if (canvas.GetComponentInChildren<UiSafeArea>() is UiSafeArea existing)
+                return (RectTransform)existing.transform;
+
+            var safeArea = CreateRect(canvas.transform, "Safe Area", Vector2.zero, Vector2.one,
+                new Vector2(.5f, .5f), Vector2.zero, Vector2.zero);
+            safeArea.gameObject.AddComponent<UiSafeArea>();
+            return safeArea;
         }
 
         /// <summary>uGUI 按钮要靠 EventSystem 派发点击。</summary>
@@ -71,6 +74,16 @@ namespace Tower.Unity.View
             var image = go.GetComponent<Image>();
             image.color = color;
             image.raycastTarget = raycastTarget;
+            return image;
+        }
+
+        public static Image CreateBuildingIcon(Transform parent)
+        {
+            var image = CreateImage(parent, "Building Icon", Color.white);
+            image.preserveAspect = true;
+            image.rectTransform.offsetMin = Vector2.one * 3f;
+            image.rectTransform.offsetMax = Vector2.one * -3f;
+            image.enabled = false;
             return image;
         }
 

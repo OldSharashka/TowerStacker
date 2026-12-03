@@ -49,3 +49,6 @@ _git_install.log
 
 # 日志
 *.log
+
+# ---- macOS Finder metadata ----
+.DS_Store

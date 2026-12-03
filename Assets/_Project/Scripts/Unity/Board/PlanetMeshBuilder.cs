@@ -21,6 +21,8 @@ namespace Tower.Unity.View
     {
         [Header("形状")]
         public float radius = 1f;
+        [SerializeField] private bool usePlanetArt;
+        [SerializeField] private Material placementHighlightMaterial;
 
         [Tooltip("每个面整体向面心收缩的比例，用于面与面之间留一条细缝")]
         [Range(0f, 0.2f)]
@@ -80,7 +82,7 @@ namespace Tower.Unity.View
 
             // 底下垫一层实心球：格子之间的缝会露出它，看起来是一条深色网格线，
             // 而不是"透过去看到球的背面"。
-            CreateBacking();
+            if (!usePlanetArt) CreateBacking();
 
             for (int face = 0; face < Board.FaceCount; face++)
             {
@@ -93,7 +95,7 @@ namespace Tower.Unity.View
                 }
             }
 
-            CreateRegionFrames();
+            if (!usePlanetArt) CreateRegionFrames();
         }
 
         private void CreateBacking()
@@ -115,7 +117,7 @@ namespace Tower.Unity.View
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
 
-            var mat = new Material(Shader.Find("Standard") ?? Shader.Find("Unlit/Color"))
+            var mat = new Material(FindBoardShader())
             {
                 name = "Backing",
                 hideFlags = HideFlags.DontSave,
@@ -197,12 +199,16 @@ namespace Tower.Unity.View
         {
             if (_material != null) return;
 
-            Shader shader = Shader.Find("Standard");
-            if (shader == null) shader = Shader.Find("Unlit/Color");
+            Shader shader = FindBoardShader();
 
             _material = new Material(shader) { name = "WhiteboxCell", hideFlags = HideFlags.DontSave };
             if (_material.HasProperty("_Glossiness")) _material.SetFloat("_Glossiness", 0.05f);
         }
+
+        private static Shader FindBoardShader() =>
+            (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null
+                ? Shader.Find("Universal Render Pipeline/Lit") : Shader.Find("Standard"))
+                ?? Shader.Find("Unlit/Color");
 
         private void CreateCell(FaceId face, int row, int col)
         {
@@ -220,7 +226,8 @@ namespace Tower.Unity.View
             filter.sharedMesh = mesh;
 
             var renderer = go.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = _material;
+            renderer.sharedMaterial = usePlanetArt ? placementHighlightMaterial : _material;
+            renderer.enabled = !usePlanetArt;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
 
@@ -229,6 +236,7 @@ namespace Tower.Unity.View
             collider.convex = false;
 
             TextMeshPro label = CreateLabel(go.transform, face, center, normal);
+            if (usePlanetArt) label.gameObject.SetActive(false);
 
             var view = go.AddComponent<CellView>();
             view.Bind(cellId, renderer, label);
@@ -391,6 +399,7 @@ namespace Tower.Unity.View
             {
                 CellView view = _cells[cell];
                 if (view == null) continue;
+                if (usePlanetArt) view.Face.enabled = false;
 
                 bool empty = view.Label != null && string.IsNullOrEmpty(view.Label.text);
                 if (!empty) continue;
@@ -404,7 +413,9 @@ namespace Tower.Unity.View
         public void PreviewCell(int cellId, Color color)
         {
             CellView view = GetCell(cellId);
-            if (view != null) view.SetColor(color);
+            if (view == null) return;
+            if (usePlanetArt) view.Face.enabled = placementHighlightMaterial != null;
+            view.SetColor(color);
         }
 
         /// <summary>撤掉临时高亮：按当前区域重新刷一遍空格。</summary>

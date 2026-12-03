@@ -4,5 +4,11 @@
 EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_Scenes: []
+  m_Scenes:
+  - enabled: 1
+    path: Assets/_Project/Scenes/ArtPrototype.unity
+    guid: c49b516d0d6224dcbabaf7112e23b720
+  - enabled: 0
+    path: Assets/_Project/Scenes/Whitebox.unity
+    guid: 1a843d965b920fb4892ac406dc6ba286
   m_configObjects: {}
