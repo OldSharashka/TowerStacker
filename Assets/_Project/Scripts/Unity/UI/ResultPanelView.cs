@@ -1,3 +1,4 @@
+using BigInteger = System.Numerics.BigInteger;
 using System;
 using UnityEngine;
 using UnityEngine.UI;
@@ -106,7 +107,7 @@ namespace Tower.Unity.View
             textRect.offsetMax = Vector2.zero;
         }
 
-        public void Show(int total, int target, bool success, int bestScore, int bestTurn)
+        public void Show(BigInteger total, int target, bool success, BigInteger bestScore, int bestTurn)
         {
             _total.text = $"总分  {total}";
             _target.text = $"目标  {target}";

@@ -15,6 +15,7 @@ namespace Tower.Unity.View
         private Text _seed;
         private Text _transitionLabel;
         private Text _popupLabel;
+        private Action _clickSound;
 
         public event Action<int> ForceDieClicked;
         public event Action SkipTurnClicked;
@@ -33,12 +34,13 @@ namespace Tower.Unity.View
 
         public bool IsVisible => _panel != null && _panel.gameObject.activeSelf;
 
-        public static DebugPanelView Create(Transform canvasRoot)
+        public static DebugPanelView Create(Transform canvasRoot, Action clickSound = null)
         {
             var go = new GameObject("DebugPanel", typeof(RectTransform));
             go.transform.SetParent(canvasRoot, false);
 
             var view = go.AddComponent<DebugPanelView>();
+            view._clickSound = clickSound;
             view.Build();
             view.SetVisible(false);
             return view;
@@ -74,10 +76,10 @@ namespace Tower.Unity.View
             Button("+", 188f, -168f, 30f, 26f, () => PopupDelta?.Invoke(0.01f));
 
             Button("导出 CSV", 16f, -202f, 132f, 30f, () => ExportCsvClicked?.Invoke());
-            Button("换种子", 156f, -202f, 128f, 30f, () => NewSeedClicked?.Invoke());
+            Button("换种子", 156f, -202f, 128f, 30f, () => NewSeedClicked?.Invoke(), false);
 
             Button("展开图 (N)", 16f, -238f, 132f, 30f, () => NetViewClicked?.Invoke());
-            Button("重开", 156f, -238f, 128f, 30f, () => RestartClicked?.Invoke());
+            Button("重开", 156f, -238f, 128f, 30f, () => RestartClicked?.Invoke(), false);
 
             Label("Hint", "空格加速跳分 · N 展开图", 13, TextDim, 16f, -276f, 268f, 20f);
         }
@@ -89,7 +91,7 @@ namespace Tower.Unity.View
                 new Vector2(x, y), new Vector2(width, height));
         }
 
-        private void Button(string label, float x, float y, float width, float height, Action onClick)
+        private void Button(string label, float x, float y, float width, float height, Action onClick, bool useClickSound = true)
         {
             RectTransform rect = UiFactory.CreateRect(
                 _panel, label,
@@ -101,7 +103,11 @@ namespace Tower.Unity.View
 
             var button = rect.gameObject.AddComponent<Button>();
             button.targetGraphic = background;
-            button.onClick.AddListener(() => onClick());
+            button.onClick.AddListener(() =>
+            {
+                if (useClickSound) _clickSound?.Invoke();
+                onClick();
+            });
 
             Text text = UiFactory.CreateLabel(rect, "Text", label, 15, TextMain, TextAnchor.MiddleCenter,
                 Vector2.zero, new Vector2(width, height));

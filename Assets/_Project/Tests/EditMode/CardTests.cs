@@ -1,10 +1,11 @@
 using System.Collections.Generic;
+using System.Numerics;
 using NUnit.Framework;
 using Tower.Core;
 
 namespace Tower.Tests
 {
-    /// <summary>卡牌系统验收（文档 §13）：抽卡时机、三选一、替换、六张卡的效果。</summary>
+    /// <summary>卡牌系统验收（文档 §13）：抽卡时机、持有与强化、六张卡的效果。</summary>
     public class CardTests
     {
         private BoardTopology _topo;
@@ -77,44 +78,53 @@ namespace Tower.Tests
         }
 
         [Test]
-        public void ChooseCard_FillsFirstEmptySlot()
+        public void ChooseCard_KeepsAllCardsAndGroupsDuplicates()
         {
             TowerRun run = NewRun(true);
             run.Start();
+            var expected = new Dictionary<string, int>();
 
-            Assert.IsTrue(run.ChooseCard(0, -1));
-            Assert.IsFalse(run.HasPendingCardChoice);
-            Assert.IsNotNull(run.CardSlots[0]);
-            Assert.IsNull(run.CardSlots[1]);
-            Assert.AreEqual(1, run.CardChoicesMade);
-            Assert.AreEqual(1, run.State.CardHistory.Count);
+            while (!run.IsFinished)
+            {
+                Assert.IsTrue(run.HasPendingCardChoice);
+                CardDefinition choice = run.OfferedCards[0];
+                expected.TryGetValue(choice.Id, out int held);
+                expected[choice.Id] = held + 1;
+
+                Assert.IsTrue(run.ChooseCard(0));
+                Assert.IsFalse(run.HasPendingCardChoice);
+                Assert.IsFalse(run.ChooseCard(0));
+                Assert.AreEqual(held + 1, run.CardStackCount(choice.Id));
+                Assert.AreEqual(held + 1, run.State.CardHistory[run.CardChoicesMade - 1].StackCount);
+                PlayUntilChoice(run);
+            }
+
+            Assert.AreEqual(6, run.CardChoicesMade);
+            Assert.AreEqual(expected.Count, run.OwnedCards.Count);
+            foreach (ICardEffect card in run.OwnedCards)
+            {
+                Assert.AreEqual(expected[card.Id], card.StackCount);
+                Assert.AreEqual(CardCatalog.Find(card.Id).Describe(card.StackCount), card.Text);
+            }
         }
 
         [Test]
-        public void FullSlots_RequireReplacementSlot()
+        public void LongerRun_StillOffersCardsAfterSixChoices()
         {
-            TowerRun run = NewRun(true);
+            var settings = new RunSettings { EnableCards = true, RoundsPerRun = 9, DicePerTurn = 1 };
+            var run = new TowerRun(42UL, _topo, ScoringConfig.Default, settings);
             run.Start();
-            run.ChooseCard(0, -1);
-            PlayUntilChoice(run);
-            run.ChooseCard(0, -1);
-            PlayUntilChoice(run);
-            run.ChooseCard(0, -1);
-            PlayUntilChoice(run);
 
-            Assert.IsFalse(run.ChooseCard(0, -1), "槽位已满时不给槽位应当失败");
-
-            string oldSlot1 = run.CardSlots[1].Id;
-            int offered = -1;
-            for (int i = 0; i < run.OfferedCards.Count; i++)
+            while (!run.IsFinished)
             {
-                if (run.OfferedCards[i].Id != oldSlot1) { offered = i; break; }
+                Assert.IsTrue(run.ChooseCard(0));
+                PlayUntilChoice(run);
             }
-            Assert.GreaterOrEqual(offered, 0, "三选一里应当有与旧卡不同的卡");
 
-            Assert.IsTrue(run.ChooseCard(offered, 1), "指定槽位应当替换成功");
-            Assert.AreNotEqual(oldSlot1, run.CardSlots[1].Id);
-            Assert.AreEqual(oldSlot1, run.State.CardHistory[run.State.CardHistory.Count - 1].Replaced);
+            Assert.AreEqual(18, run.CardChoicesMade);
+            int held = 0;
+            foreach (ICardEffect card in run.OwnedCards) held += card.StackCount;
+            Assert.AreEqual(18, held);
         }
 
         [Test]
@@ -126,7 +136,7 @@ namespace Tower.Tests
             PlayUntilChoice(run);
             while (!run.IsFinished)
             {
-                if (run.HasPendingCardChoice) run.ChooseCard(0, run.CardSlots[2] == null ? -1 : 0);
+                if (run.HasPendingCardChoice) run.ChooseCard(0);
                 PlayUntilChoice(run);
                 if (run.HasPendingCardChoice && run.State.TurnIndex > 15) break;
             }
@@ -147,11 +157,11 @@ namespace Tower.Tests
             int cell = Board.CellId(FaceId.Front, 1, 1);
             ICardEffect[] cards = Cards(CardCatalog.ThirdDoubleId);
 
-            int first = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total;
-            int third = ScoringPipeline.Evaluate(_topo, state, cell, 2, 2, ScoringConfig.Default, cards).Total;
+            BigInteger first = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total;
+            BigInteger third = ScoringPipeline.Evaluate(_topo, state, cell, 2, 2, ScoringConfig.Default, cards).Total;
 
-            Assert.AreEqual(4, first, "第一颗不变");
-            Assert.AreEqual(8, third, "第三颗翻倍");
+            Assert.AreEqual(new BigInteger(4), first, "第一颗不变");
+            Assert.AreEqual(new BigInteger(8), third, "第三颗翻倍");
         }
 
         [Test]
@@ -161,12 +171,12 @@ namespace Tower.Tests
             state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
 
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            int without = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, null).Total;
-            int with = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default,
+            BigInteger without = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, null).Total;
+            BigInteger with = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default,
                 Cards(CardCatalog.DiagSameId)).Total;
 
-            Assert.AreEqual(0, without, "对角同数本来不给分");
-            Assert.AreEqual(1, with);
+            Assert.AreEqual(new BigInteger(0), without, "对角同数本来不给分");
+            Assert.AreEqual(new BigInteger(1), with);
         }
 
         [Test]
@@ -176,12 +186,12 @@ namespace Tower.Tests
             state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
 
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            int without = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, null).Total;
-            int with = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default,
+            BigInteger without = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, null).Total;
+            BigInteger with = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default,
                 Cards(CardCatalog.EdgePlusId)).Total;
 
-            Assert.AreEqual(2, without);
-            Assert.AreEqual(3, with);
+            Assert.AreEqual(new BigInteger(2), without);
+            Assert.AreEqual(new BigInteger(3), with);
         }
 
         [Test]
@@ -193,15 +203,15 @@ namespace Tower.Tests
             int cell = Board.CellId(FaceId.Front, 1, 1);
             ICardEffect[] cards = Cards(CardCatalog.EmptyBonusId);
 
-            int firstDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 0, ScoringConfig.Default, cards).Total;
-            int secondDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 1, ScoringConfig.Default, cards).Total;
+            BigInteger firstDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 0, ScoringConfig.Default, cards).Total;
+            BigInteger secondDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 1, ScoringConfig.Default, cards).Total;
 
-            Assert.AreEqual(6, firstDie, "本回合第一次落子给 +6");
-            Assert.AreEqual(0, secondDie, "只给第一次落子");
+            Assert.AreEqual(new BigInteger(6), firstDie, "本回合第一次落子给 +6");
+            Assert.AreEqual(new BigInteger(0), secondDie, "只给第一次落子");
 
             var noHistory = new RunState();
-            int none = ScoringPipeline.Evaluate(_topo, noHistory, cell, 1, 0, ScoringConfig.Default, cards).Total;
-            Assert.AreEqual(0, none, "第一回合没有上一回合");
+            BigInteger none = ScoringPipeline.Evaluate(_topo, noHistory, cell, 1, 0, ScoringConfig.Default, cards).Total;
+            Assert.AreEqual(new BigInteger(0), none, "第一回合没有上一回合");
         }
 
         [Test]
@@ -213,11 +223,11 @@ namespace Tower.Tests
             int cell = Board.CellId(FaceId.Front, 1, 1);
             ICardEffect[] cards = Cards(CardCatalog.FirstPlusId);
 
-            int first = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total;
-            int second = ScoringPipeline.Evaluate(_topo, state, cell, 2, 1, ScoringConfig.Default, cards).Total;
+            BigInteger first = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total;
+            BigInteger second = ScoringPipeline.Evaluate(_topo, state, cell, 2, 1, ScoringConfig.Default, cards).Total;
 
-            Assert.AreEqual(4, first, "第一颗：R1 2 分 + 卡 2 分");
-            Assert.AreEqual(2, second, "第二颗不触发");
+            Assert.AreEqual(new BigInteger(4), first, "第一颗：R1 2 分 + 卡 2 分");
+            Assert.AreEqual(new BigInteger(2), second, "第二颗不触发");
         }
 
         [Test]
@@ -235,18 +245,18 @@ namespace Tower.Tests
             for (int i = 0; i < 2; i++)
             {
                 ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-                Assert.AreEqual(2, result.Total);
+                Assert.AreEqual(new BigInteger(2), result.Total);
                 combo.OnPlacementScored(context, result);
             }
 
             // 第三次命中：+2
             ScoringResult third = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-            Assert.AreEqual(4, third.Total, "连续 2 次后，下一次 R1 +2");
+            Assert.AreEqual(new BigInteger(4), third.Total, "连续 2 次后，下一次 R1 +2");
             combo.OnPlacementScored(context, third);
 
             // 触发后重置
             ScoringResult fourth = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-            Assert.AreEqual(2, fourth.Total);
+            Assert.AreEqual(new BigInteger(2), fourth.Total);
         }
 
         [Test]
@@ -260,15 +270,67 @@ namespace Tower.Tests
             state.Place(Board.CellId(FaceId.Front, 0, 0), 3);   // 对角同数：每张卡 +1
             state.Place(Board.CellId(FaceId.Front, 2, 2), 1);   // 对角异数 +1
 
-            ICardEffect[] cards = Cards(
-                CardCatalog.DiagSameId,
-                CardCatalog.DiagSameId,
-                CardCatalog.ThirdDoubleId);
+            ICardEffect[] cards = Cards(CardCatalog.DiagSameId, CardCatalog.ThirdDoubleId);
+            cards[0].AddStack();
 
             ScoringResult result = ScoringPipeline.Evaluate(
                 _topo, state, cell, 3, 1, ScoringConfig.Default, cards);
 
-            Assert.AreEqual(5, result.Total, "2 + 2×1 + 1 = 5");
+            Assert.AreEqual(new BigInteger(5), result.Total, "2 + 2×1 + 1 = 5");
+        }
+
+        [TestCase(CardCatalog.EdgePlusId, 3, 11)]
+        [TestCase(CardCatalog.EmptyBonusId, 18, 56)]
+        [TestCase(CardCatalog.FirstPlusId, 6, 20)]
+        public void AdditiveEffects_UseAllOwnedCopies(string id, int threeCopiesBonus, int nineCopyTotal)
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
+            state.History.Add(new TurnRecord { Score = 0 });
+            var cards = Cards(id);
+
+            for (int count = 1; count < 3; count++) cards[0].AddStack();
+            Assert.AreEqual(new BigInteger(2 + threeCopiesBonus),
+                ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total);
+
+            for (int count = 3; count < 9; count++) cards[0].AddStack();
+            Assert.AreEqual(new BigInteger(nineCopyTotal),
+                ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total);
+        }
+
+        [Test]
+        public void ThirdDouble_MultipliesAllContributionsWithoutTruncation()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
+            var cards = Cards(CardCatalog.ThirdDoubleId, CardCatalog.EdgePlusId);
+            for (int count = 1; count < 40; count++) cards[0].AddStack();
+            cards[1].AddStack();
+
+            ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 2, ScoringConfig.Default, cards);
+            Assert.AreEqual(BigInteger.One << 42, result.Total);
+            Assert.AreEqual(result.Total, result.Contributions[0].Amount);
+            StringAssert.Contains("×1099511627776", cards[0].Text);
+        }
+
+        [Test]
+        public void Combo_UpgradeKeepsStreakAndIncreasesBonus()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
+            var cards = Cards(CardCatalog.ComboId);
+            var context = new PlacementContext(_topo, state, cell, 2, 0);
+
+            ScoringResult baseScore = Scorer.Evaluate(_topo, state, cell, 2, ScoringConfig.Default);
+            cards[0].OnPlacementScored(context, baseScore);
+            cards[0].OnPlacementScored(context, baseScore);
+            cards[0].AddStack();
+
+            ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
+            Assert.AreEqual(new BigInteger(6), result.Total);
         }
 
         [Test]
@@ -276,19 +338,19 @@ namespace Tower.Tests
         {
             TowerRun run = NewRun(true);
             run.Start();
-            run.ChooseCard(0, -1);
+            run.ChooseCard(0);
 
             int guard = 0;
             while (!run.IsFinished && guard++ < 200)
             {
                 List<int> cells = run.EmptyCellsOnCurrentFace();
-                int preview = -1;
+                BigInteger preview = -1;
                 int chosen = -1;
 
                 foreach (int cell in cells)
                 {
                     int value = run.Dice[run.PlacedThisTurn];
-                    int total = run.PreviewPlacement(cell).Total;
+                    BigInteger total = run.PreviewPlacement(cell).Total;
                     if (total > preview)
                     {
                         preview = total;
@@ -298,7 +360,7 @@ namespace Tower.Tests
 
                 if (preview > 0)
                 {
-                    int actual = run.Place(chosen).Score;
+                    BigInteger actual = run.Place(chosen).Score;
                     Assert.AreEqual(preview, actual, "预览必须等于实际得分（含卡牌加成）");
                     return;
                 }

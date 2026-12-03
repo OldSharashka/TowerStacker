@@ -65,7 +65,7 @@ namespace Tower.EditorTools
                         int best = int.MinValue;
                         foreach (int cell in cells)
                         {
-                            int score = Scorer.Evaluate(topology, run.State, cell, value, scoring).Total;
+                            int score = (int)Scorer.Evaluate(topology, run.State, cell, value, scoring).Total;
                             if (score > best)
                             {
                                 best = score;
@@ -81,7 +81,7 @@ namespace Tower.EditorTools
                     run.Place(chosen);
                 }
 
-                scores.Add(run.State.TotalScore);
+                scores.Add((int)run.State.TotalScore);
             }
 
             return scores;

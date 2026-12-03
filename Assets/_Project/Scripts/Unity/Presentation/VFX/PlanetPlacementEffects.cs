@@ -6,48 +6,109 @@ namespace Tower.Unity.View
 {
     public sealed class PlanetPlacementEffects : MonoBehaviour
     {
+        private const int SplashPoolSize = 3;
+        private const float SplashScale = .05f;
+        private const float BirdScale = .05f;
+
         [SerializeField] private RippleEffectURP ripple;
         [SerializeField] private GameObject splashPrefab;
+        [SerializeField, Min(.1f)] private float splashPlaybackSpeed = 2.4f;
         [SerializeField] private GameObject birdPrefab;
+
+        private readonly ParticleSystem[] splashes = new ParticleSystem[SplashPoolSize];
         private readonly HashSet<FaceId> birdFaces = new();
+        private readonly List<GameObject> birds = new();
+        private int nextSplash;
+        private TowerAudio audio;
+
+        private void Awake() => audio = GetComponentInParent<TowerAudio>();
+
+        private void Start()
+        {
+            if (ripple) ripple.Init();
+            if (!splashPrefab) return;
+
+            for (int i = 0; i < splashes.Length; i++)
+            {
+                var instance = Instantiate(splashPrefab, transform);
+                instance.transform.localScale *= SplashScale;
+                var root = instance.GetComponent<ParticleSystem>();
+                root.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                foreach (var particles in instance.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    var main = particles.main;
+                    main.playOnAwake = false;
+                    main.loop = false;
+                    main.duration = Mathf.Min(main.duration, 1f);
+                    main.simulationSpeed *= splashPlaybackSpeed;
+                    main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+                    main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                }
+                instance.SetActive(false);
+                splashes[i] = root;
+            }
+        }
 
         public void Play(int cellId, Vector3 normal, float radius)
         {
-            if (ripple) ripple.ActivateRipple(transform.TransformPoint(normal * radius));
-            if (splashPrefab) Spawn(splashPrefab,normal,radius,5f,true);
+            if (ripple) ripple.ActivateRipple(transform.TransformPoint(normal * radius), transform);
+
+            Vector3 tangent = Vector3.Cross(normal, Vector3.up);
+            if (tangent.sqrMagnitude < .01f) tangent = Vector3.Cross(normal, Vector3.right);
+
+            var splash = splashes[nextSplash];
+            if (splash)
+            {
+                nextSplash = (nextSplash + 1) % splashes.Length;
+                splash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                splash.transform.SetLocalPositionAndRotation(normal * radius, Quaternion.LookRotation(normal, tangent));
+                splash.gameObject.SetActive(true);
+                splash.Play(true);
+            }
+
             if (birdPrefab && birdFaces.Add(Board.FaceOf(cellId)))
-                Spawn(birdPrefab,normal,radius*1.32f,0f,false);
+            {
+                var bird = Instantiate(birdPrefab, transform);
+                bird.transform.SetLocalPositionAndRotation(normal * radius * 1.32f, Quaternion.LookRotation(tangent, normal));
+                bird.transform.localScale *= BirdScale;
+                foreach (var particles in bird.GetComponentsInChildren<ParticleSystem>())
+                {
+                    var main = particles.main;
+                    main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+                    main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                }
+                birds.Add(bird);
+                audio?.PlayGame(TowerAudioCue.BirdsTakeoff);
+            }
+        }
+
+        private void Update()
+        {
+            foreach (var splash in splashes)
+            {
+                if (splash && splash.gameObject.activeSelf && !splash.IsAlive(true))
+                    splash.gameObject.SetActive(false);
+            }
         }
 
         public void ResetEffects()
         {
-            birdFaces.Clear();
             if (ripple) ripple.ClearRipple();
-            foreach (Transform child in transform)
+            nextSplash = 0;
+            foreach (var splash in splashes)
             {
-                child.gameObject.SetActive(false);
-                Destroy(child.gameObject);
+                if (!splash || !splash.gameObject.activeSelf) continue;
+                splash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                splash.gameObject.SetActive(false);
             }
-        }
 
-        private void Spawn(GameObject prefab,Vector3 normal,float radius,float lifetime,bool splash)
-        {
-            var instance = Instantiate(prefab,transform);
-            instance.transform.localPosition = normal*radius;
-            var tangent = Vector3.Cross(normal,Vector3.up);
-            if (tangent.sqrMagnitude < .01f) tangent = Vector3.Cross(normal,Vector3.right);
-            instance.transform.localRotation = splash
-                ? Quaternion.LookRotation(normal,tangent)
-                : Quaternion.LookRotation(tangent,normal);
-            instance.transform.localScale *= .05f;
-            foreach (var particles in instance.GetComponentsInChildren<ParticleSystem>())
+            birdFaces.Clear();
+            foreach (var bird in birds)
             {
-                var main = particles.main;
-                main.scalingMode = ParticleSystemScalingMode.Hierarchy;
-                main.simulationSpace = ParticleSystemSimulationSpace.Local;
-                if (splash) main.loop = false;
+                bird.SetActive(false);
+                Destroy(bird);
             }
-            if (lifetime > 0) Destroy(instance,lifetime);
+            birds.Clear();
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tower.Core
 {
@@ -26,9 +27,9 @@ namespace Tower.Core
         public readonly int SourceCellId;
 
         public readonly string RuleId;
-        public readonly int Amount;
+        public readonly BigInteger Amount;
 
-        public ScoreContribution(int sourceCellId, string ruleId, int amount)
+        public ScoreContribution(int sourceCellId, string ruleId, BigInteger amount)
         {
             SourceCellId = sourceCellId;
             RuleId = ruleId;
@@ -40,10 +41,10 @@ namespace Tower.Core
 
     public sealed class ScoringResult
     {
-        public readonly int Total;
+        public readonly BigInteger Total;
         public readonly IReadOnlyList<ScoreContribution> Contributions;
 
-        public ScoringResult(int total, IReadOnlyList<ScoreContribution> contributions)
+        public ScoringResult(BigInteger total, IReadOnlyList<ScoreContribution> contributions)
         {
             Total = total;
             Contributions = contributions;
@@ -67,7 +68,7 @@ namespace Tower.Core
             ScoringConfig config)
         {
             var contributions = new List<ScoreContribution>(BoardTopology.MaxNeighbors);
-            int total = 0;
+            BigInteger total = 0;
 
             foreach (Neighbor neighbor in topology.Neighbors(cellId))
             {

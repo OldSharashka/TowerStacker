@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tower.Core
 {
@@ -10,7 +11,7 @@ namespace Tower.Core
         public ulong Seed;
         public int TurnIndex;          // 0..17
         public int RoundIndex;         // 0..2
-        public int TotalScore;
+        public BigInteger TotalScore;
         public int TargetScore;
 
         public readonly List<TurnRecord> History = new List<TurnRecord>();
@@ -62,8 +63,8 @@ namespace Tower.Core
         public int[] Dice = new int[3];
         public readonly List<int> PlacedCells = new List<int>(3);
         public readonly List<int> PlacedValues = new List<int>(3);
-        public int Score;
-        public int Cumulative;
+        public BigInteger Score;
+        public BigInteger Cumulative;
 
         /// <summary>本回合 R1（边同数）命中的邻居次数，CSV 明细用。</summary>
         public int EdgeSameHits;

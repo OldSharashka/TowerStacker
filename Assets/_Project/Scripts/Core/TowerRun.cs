@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tower.Core
 {
@@ -32,11 +33,11 @@ namespace Tower.Core
     {
         public readonly int CellId;
         public readonly int Value;
-        public readonly int Score;
+        public readonly BigInteger Score;
         public readonly IReadOnlyList<ScoreContribution> Contributions;
         public readonly bool TurnCompleted;
 
-        public PlacementResult(int cellId, int value, int score,
+        public PlacementResult(int cellId, int value, BigInteger score,
             IReadOnlyList<ScoreContribution> contributions, bool turnCompleted)
         {
             CellId = cellId;
@@ -53,6 +54,8 @@ namespace Tower.Core
     /// </summary>
     public sealed class TowerRun
     {
+        public const int CardChoiceInterval = 3;
+
         public RunState State { get; }
         public BoardTopology Topology { get; }
         public ScoringConfig Scoring { get; }
@@ -70,21 +73,20 @@ namespace Tower.Core
         private readonly List<FaceId> _roundQueue = new List<FaceId>(Board.FaceCount);
         private TurnRecord _currentRecord;
 
-        private readonly ICardEffect[] _cardSlots = new ICardEffect[3];
+        private readonly List<ICardEffect> _ownedCards = new List<ICardEffect>();
         private readonly List<CardDefinition> _offered = new List<CardDefinition>(3);
-        private int _cardChoicesMade;
 
         public IReadOnlyList<int> Dice => _dice;
 
-        /// <summary>3 个卡槽；空槽为 null。卡效果常驻，直到被替换。</summary>
-        public IReadOnlyList<ICardEffect> CardSlots => _cardSlots;
+        /// <summary>本局持有的卡牌，同名卡共用一个效果实例。</summary>
+        public IReadOnlyList<ICardEffect> OwnedCards => _ownedCards;
 
         /// <summary>当前待选的三张卡（没有待选时为空）。</summary>
         public IReadOnlyList<CardDefinition> OfferedCards => _offered;
 
         public bool HasPendingCardChoice { get; private set; }
 
-        public int CardChoicesMade => _cardChoicesMade;
+        public int CardChoicesMade => State.CardHistory.Count;
 
         /// <summary>新回合开始（含开局第一回合）。</summary>
         public event Action<TowerRun> TurnStarted;
@@ -174,14 +176,13 @@ namespace Tower.Core
         }
 
         /// <summary>
-        /// 每 3 回合（第 1/4/7/10/13/16 回合开局）抽 3 张不重复的卡。
+        /// 从第 1 回合开始，每 3 回合抽 3 张不重复的卡。
         /// 抽卡放在 StartTurn 里，随机序列与 UI 操作无关；同 seed 必然同一组。
         /// </summary>
         private void TryDrawCardChoice()
         {
             if (!Settings.EnableCards) return;
-            if (State.TurnIndex % 3 != 0) return;
-            if (_cardChoicesMade >= 6) return;
+            if (State.TurnIndex % CardChoiceInterval != 0) return;
 
             _offered.Clear();
             int guard = 0;
@@ -199,59 +200,49 @@ namespace Tower.Core
             HasPendingCardChoice = _offered.Count > 0;
         }
 
-        /// <summary>
-        /// 选择一张卡。slotIndex = -1 表示放第一个空槽；槽位已满时必须指定要替换的槽位。
-        /// </summary>
-        public bool ChooseCard(int offeredIndex, int slotIndex)
+        public int CardStackCount(string id)
+        {
+            return _ownedCards.Find(card => card.Id == id)?.StackCount ?? 0;
+        }
+
+        /// <summary>收下当前选牌中的一张。已有同名卡时增强其效果并保留触发状态。</summary>
+        public bool ChooseCard(int offeredIndex)
         {
             if (!HasPendingCardChoice) return false;
             if (offeredIndex < 0 || offeredIndex >= _offered.Count) return false;
-            if (slotIndex >= _cardSlots.Length) return false;
-
-            if (slotIndex < 0)
-            {
-                slotIndex = -1;
-                for (int i = 0; i < _cardSlots.Length; i++)
-                {
-                    if (_cardSlots[i] == null) { slotIndex = i; break; }
-                }
-                if (slotIndex < 0) return false;
-            }
 
             CardDefinition definition = _offered[offeredIndex];
-            ICardEffect effect = CardCatalog.Create(definition.Id);
-            if (effect == null) return false;
-
-            string replaced = null;
-            if (_cardSlots[slotIndex] != null)
+            ICardEffect effect = _ownedCards.Find(card => card.Id == definition.Id);
+            if (effect == null)
             {
-                replaced = _cardSlots[slotIndex].Id;
-                _cardSlots[slotIndex].OnRemove(State);
+                effect = CardCatalog.Create(definition.Id);
+                if (effect == null) return false;
+                _ownedCards.Add(effect);
             }
-
-            _cardSlots[slotIndex] = effect;
-            effect.OnAcquire(State);
+            else
+            {
+                effect.AddStack();
+            }
 
             var record = new CardChoiceRecord
             {
                 TurnIndex = State.TurnIndex,
                 Offered = new string[_offered.Count],
                 Chosen = definition.Id,
-                Replaced = replaced,
+                StackCount = effect.StackCount,
             };
             for (int i = 0; i < _offered.Count; i++) record.Offered[i] = _offered[i].Id;
             State.CardHistory.Add(record);
 
-            _cardChoicesMade++;
             HasPendingCardChoice = false;
             _offered.Clear();
             return true;
         }
 
-        /// <summary>按当前卡槽算一次落子的得分；预览与正式结算共用。</summary>
+        /// <summary>按当前持有的卡牌算一次落子的得分；预览与正式结算共用。</summary>
         public ScoringResult EvaluatePlacement(int cellId, int value, int dieIndex)
         {
-            return ScoringPipeline.Evaluate(Topology, State, cellId, value, dieIndex, Scoring, _cardSlots);
+            return ScoringPipeline.Evaluate(Topology, State, cellId, value, dieIndex, Scoring, _ownedCards);
         }
 
         /// <summary>预览：用当前这颗骰子的值算。</summary>
@@ -334,9 +325,9 @@ namespace Tower.Core
             bool turnCompleted = PlacedThisTurn >= _dice.Length;
 
             var context = new PlacementContext(Topology, State, cellId, value, dieIndex);
-            for (int i = 0; i < _cardSlots.Length; i++)
+            for (int i = 0; i < _ownedCards.Count; i++)
             {
-                if (_cardSlots[i] != null) _cardSlots[i].OnPlacementScored(context, scoring);
+                _ownedCards[i].OnPlacementScored(context, scoring);
             }
 
             var result = new PlacementResult(

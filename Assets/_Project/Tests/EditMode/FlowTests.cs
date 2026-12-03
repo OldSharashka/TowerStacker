@@ -1,3 +1,4 @@
+using System.Numerics;
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
@@ -106,7 +107,7 @@ namespace Tower.Tests
             run.Start();
             PlayWholeRun(run);
 
-            int sum = 0;
+            BigInteger sum = 0;
             foreach (TurnRecord record in run.State.History) sum += record.Score;
 
             Assert.AreEqual(sum, run.State.TotalScore);
@@ -278,9 +279,9 @@ namespace Tower.Tests
             Assert.AreEqual(first.Score, Sum(first.Contributions));
         }
 
-        private static int Sum(IReadOnlyList<ScoreContribution> list)
+        private static BigInteger Sum(IReadOnlyList<ScoreContribution> list)
         {
-            int total = 0;
+            BigInteger total = 0;
             for (int i = 0; i < list.Count; i++) total += list[i].Amount;
             return total;
         }

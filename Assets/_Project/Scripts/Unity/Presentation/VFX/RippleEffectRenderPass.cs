@@ -6,13 +6,12 @@ public class RippleEffectRenderPass : ScriptableRenderPass
 {
     private static Material rippleMaterial;
     private static Camera rippleCamera;
-    private ProfilingSampler sampler;
-    private int tempTextureID = Shader.PropertyToID("_TempRippleTexture");
+    private readonly ProfilingSampler sampler = new("RippleEffect");
+    private RTHandle scratchColor;
 
-    public RippleEffectRenderPass()
-    {
-        sampler = new ProfilingSampler("RippleEffect");
-    }
+    public static bool IsActiveFor(Camera camera) =>
+        rippleMaterial && (!rippleCamera || camera == rippleCamera) &&
+        (camera.cameraType == CameraType.Game || camera.cameraType == CameraType.SceneView);
 
     public static void SetMaterial(Material material, Camera camera = null)
     {
@@ -22,39 +21,29 @@ public class RippleEffectRenderPass : ScriptableRenderPass
 
     public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
     {
-        if (rippleMaterial == null)
-        {
-            //Debug.LogWarning("Ripple material is null.");
-            return;
-        }
+        if (!IsActiveFor(renderingData.cameraData.camera)) return;
 
-        var camera = renderingData.cameraData.camera;
-        if ((rippleCamera != null && camera != rippleCamera) ||
-            (camera.cameraType != CameraType.Game && camera.cameraType != CameraType.SceneView))
-            return;
+        var source = renderingData.cameraData.renderer.cameraColorTargetHandle.nameID;
+        var descriptor = renderingData.cameraData.cameraTargetDescriptor;
+        descriptor.depthBufferBits = 0;
+        descriptor.msaaSamples = 1;
+        descriptor.bindMS = false;
+        RenderingUtils.ReAllocateIfNeeded(ref scratchColor, descriptor, FilterMode.Bilinear,
+            TextureWrapMode.Clamp, name: "_TempRippleTexture");
 
         CommandBuffer cmd = CommandBufferPool.Get("Ripple Effect");
-
         using (new ProfilingScope(cmd, sampler))
         {
-            var source = renderingData.cameraData.renderer.cameraColorTargetHandle.nameID;
-            var descriptor = renderingData.cameraData.cameraTargetDescriptor;
-
-            // 获取相机目标描述符
-            cmd.GetTemporaryRT(tempTextureID, descriptor.width, descriptor.height,
-                0, FilterMode.Bilinear, descriptor.graphicsFormat);
-
-            // 应用波纹效果到临时纹理
-            cmd.Blit(source, tempTextureID, rippleMaterial);
-
-            // 复制回原始目标
-            cmd.Blit(tempTextureID, source);
-
-            // 释放临时纹理
-            cmd.ReleaseTemporaryRT(tempTextureID);
+            cmd.Blit(source, scratchColor.nameID, rippleMaterial);
+            cmd.Blit(scratchColor.nameID, source);
         }
-
         context.ExecuteCommandBuffer(cmd);
         CommandBufferPool.Release(cmd);
+    }
+
+    public void Release()
+    {
+        scratchColor?.Release();
+        scratchColor = null;
     }
 }

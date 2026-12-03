@@ -18,22 +18,28 @@ namespace Tower.Core
         public const string FirstPlusRule = "C.FirstPlus";
 
         public static readonly CardDefinition ThirdDouble = new CardDefinition(
-            ThirdDoubleId, "第三颗 ×2", "每回合第 3 颗骰子的命中分 ×2", CardKind.Multiply);
+            ThirdDoubleId, "第三颗翻倍", CardKind.Multiply, 2,
+            amount => $"本回合第 3 栋建筑得分 ×{amount}");
 
         public static readonly CardDefinition DiagSame = new CardDefinition(
-            DiagSameId, "斜同数 +1", "对角相邻且数字相同的邻居也 +1", CardKind.AddRule);
+            DiagSameId, "斜同数", CardKind.AddRule, 1,
+            amount => $"每个角相邻的同类建筑 +{amount}");
 
         public static readonly CardDefinition EmptyBonus = new CardDefinition(
-            EmptyBonusId, "空手补偿", "上一回合 0 分时，本回合首次落子 +6", CardKind.Delayed);
+            EmptyBonusId, "空手补偿", CardKind.Delayed, 6,
+            amount => $"上回合 0 分时，首栋建筑 +{amount}");
 
         public static readonly CardDefinition EdgePlus = new CardDefinition(
-            EdgePlusId, "边同数 +1", "R1 的每个邻居额外 +1（2 → 3）", CardKind.ModifyRule);
+            EdgePlusId, "边同数", CardKind.ModifyRule, 1,
+            amount => $"每个边相邻的同类建筑额外 +{amount}");
 
         public static readonly CardDefinition Combo = new CardDefinition(
-            ComboId, "连击", "连续 2 次命中 R1 后，下一次 R1 +2", CardKind.ModifyRule);
+            ComboId, "连击", CardKind.ModifyRule, 2,
+            amount => $"连续 2 次边邻同类后，下次连续命中 +{amount}");
 
         public static readonly CardDefinition FirstPlus = new CardDefinition(
-            FirstPlusId, "首骰 +2", "每回合第 1 颗骰子命中时 +2", CardKind.ModifyRule);
+            FirstPlusId, "首栋加分", CardKind.ModifyRule, 2,
+            amount => $"首栋建筑命中边邻同类时 +{amount}");
 
         public static readonly IReadOnlyList<CardDefinition> All = new List<CardDefinition>
         {

@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tower.Core
 {
@@ -11,21 +13,30 @@ namespace Tower.Core
         Delayed,
     }
 
-    /// <summary>一张卡的静态定义（白盒：只有 id、名字、一句话说明）。</summary>
+    /// <summary>卡牌的基础数据与随叠加份数变化的效果说明。</summary>
     public sealed class CardDefinition
     {
         public readonly string Id;
         public readonly string Name;
-        public readonly string Text;
         public readonly CardKind Kind;
 
-        public CardDefinition(string id, string name, string text, CardKind kind)
+        private readonly int _amountPerCard;
+        private readonly Func<BigInteger, string> _describe;
+
+        public CardDefinition(string id, string name, CardKind kind, int amountPerCard, Func<BigInteger, string> describe)
         {
             Id = id;
             Name = name;
-            Text = text;
+            _describe = describe;
+            _amountPerCard = amountPerCard;
             Kind = kind;
         }
+
+        public BigInteger AmountAt(int stacks) => Kind == CardKind.Multiply
+            ? BigInteger.Pow(_amountPerCard, stacks)
+            : (BigInteger)_amountPerCard * stacks;
+
+        public string Describe(int stacks) => _describe(AmountAt(stacks));
     }
 
     /// <summary>一次落子的上下文，交给卡牌修改得分用。预览和正式结算共用。</summary>
@@ -48,7 +59,7 @@ namespace Tower.Core
     }
 
     /// <summary>
-    /// 卡效果：放进槽位后常驻，直到被替换。
+    /// 卡牌效果在本局内持续生效，同名卡累加份数。
     /// Modify 只读状态（预览会调用它），状态更新放在 OnPlacementScored。
     /// </summary>
     public interface ICardEffect
@@ -58,8 +69,8 @@ namespace Tower.Core
         string Text { get; }
         CardKind Kind { get; }
 
-        void OnAcquire(RunState run);
-        void OnRemove(RunState run);
+        int StackCount { get; }
+        void AddStack();
 
         /// <summary>向基础贡献里追加/修改；不得修改自身状态。</summary>
         void Modify(PlacementContext ctx, List<ScoreContribution> contributions);
@@ -74,6 +85,6 @@ namespace Tower.Core
         public int TurnIndex;
         public string[] Offered;
         public string Chosen;
-        public string Replaced;
+        public int StackCount;
     }
 }

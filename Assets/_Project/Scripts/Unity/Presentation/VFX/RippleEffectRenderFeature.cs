@@ -1,5 +1,3 @@
-using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 public class RippleEffectRenderFeature : ScriptableRendererFeature
@@ -8,13 +6,21 @@ public class RippleEffectRenderFeature : ScriptableRendererFeature
 
     public override void Create()
     {
-        ripplePass = new RippleEffectRenderPass();
-        ripplePass.renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
+        ripplePass?.Release();
+        ripplePass = new RippleEffectRenderPass
+        {
+            renderPassEvent = RenderPassEvent.AfterRenderingTransparents
+        };
     }
 
     public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
     {
-        // 直接添加渲染通道，材质会在RippleEffectURP中设置
-        renderer.EnqueuePass(ripplePass);
+        if (RippleEffectRenderPass.IsActiveFor(renderingData.cameraData.camera))
+            renderer.EnqueuePass(ripplePass);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        ripplePass?.Release();
     }
 }

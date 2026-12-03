@@ -175,7 +175,7 @@ namespace Tower.Unity.View
             _region.text = $"区域 {face} · 剩 {remaining} 格 · 重掷 {run.RerollsLeft} · 已放 {placed}/{diceCount}";
 
             float ratio = run.State.TargetScore > 0
-                ? Mathf.Clamp01(run.State.TotalScore / (float)run.State.TargetScore)
+                ? Mathf.Clamp01((float)run.State.TotalScore / run.State.TargetScore)
                 : 0f;
             _barFill.sizeDelta = new Vector2(BarWidth * ratio, 0f);
         }

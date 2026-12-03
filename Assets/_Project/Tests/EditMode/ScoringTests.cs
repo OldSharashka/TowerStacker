@@ -1,3 +1,4 @@
+using System.Numerics;
 using NUnit.Framework;
 using Tower.Core;
 
@@ -31,17 +32,17 @@ namespace Tower.Tests
             run.Place(C(FaceId.Front, 2, 1), 2);
 
             var p1 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 2), 3, cfg);
-            Assert.AreEqual(2, p1.Total, "放置 1：两个对角异数");
+            Assert.AreEqual(new BigInteger(2), p1.Total, "放置 1：两个对角异数");
             run.Place(C(FaceId.Front, 1, 2), 3);
 
             var p2 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 2, 2), 2, cfg);
-            Assert.AreEqual(1, p2.Total, "放置 2：一个正交同数");
+            Assert.AreEqual(new BigInteger(1), p2.Total, "放置 2：一个正交同数");
             run.Place(C(FaceId.Front, 2, 2), 2);
 
             var p3 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, cfg);
-            Assert.AreEqual(1, p3.Total, "放置 3：一个对角异数（三个对角同数不计）");
+            Assert.AreEqual(new BigInteger(1), p3.Total, "放置 3：一个对角异数（三个对角同数不计）");
 
-            Assert.AreEqual(4, p1.Total + p2.Total + p3.Total, "本回合合计");
+            Assert.AreEqual(new BigInteger(4), p1.Total + p2.Total + p3.Total, "本回合合计");
         }
 
         [Test]
@@ -58,17 +59,17 @@ namespace Tower.Tests
             run.Place(C(FaceId.Front, 2, 1), 2);
 
             var p1 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 2), 3, cfg);
-            Assert.AreEqual(2, p1.Total);
+            Assert.AreEqual(new BigInteger(2), p1.Total);
             run.Place(C(FaceId.Front, 1, 2), 3);
 
             var p2 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 2, 2), 2, cfg);
-            Assert.AreEqual(2, p2.Total, "一个正交同数 ×2");
+            Assert.AreEqual(new BigInteger(2), p2.Total, "一个正交同数 ×2");
             run.Place(C(FaceId.Front, 2, 2), 2);
 
             var p3 = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, cfg);
-            Assert.AreEqual(1, p3.Total);
+            Assert.AreEqual(new BigInteger(1), p3.Total);
 
-            Assert.AreEqual(5, p1.Total + p2.Total + p3.Total);
+            Assert.AreEqual(new BigInteger(5), p1.Total + p2.Total + p3.Total);
         }
 
         [Test]
@@ -79,7 +80,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 2, ScoringConfig.Even);
 
-            Assert.AreEqual(1, result.Total);
+            Assert.AreEqual(new BigInteger(1), result.Total);
             Assert.AreEqual(1, result.Contributions.Count);
             Assert.AreEqual(Scorer.RuleOrthoSame, result.Contributions[0].RuleId);
             Assert.AreEqual(C(FaceId.Front, 0, 1), result.Contributions[0].SourceCellId);
@@ -93,7 +94,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Even);
 
-            Assert.AreEqual(0, result.Total, "正交但数字不同，不给分");
+            Assert.AreEqual(new BigInteger(0), result.Total, "正交但数字不同，不给分");
             Assert.AreEqual(0, result.Contributions.Count);
         }
 
@@ -105,7 +106,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Even);
 
-            Assert.AreEqual(0, result.Total, "对角但数字相同，不给分");
+            Assert.AreEqual(new BigInteger(0), result.Total, "对角但数字相同，不给分");
         }
 
         [Test]
@@ -116,7 +117,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Even);
 
-            Assert.AreEqual(1, result.Total);
+            Assert.AreEqual(new BigInteger(1), result.Total);
             Assert.AreEqual(Scorer.RuleDiagDiff, result.Contributions[0].RuleId);
         }
 
@@ -127,7 +128,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Even);
 
-            Assert.AreEqual(0, result.Total);
+            Assert.AreEqual(new BigInteger(0), result.Total);
         }
 
         [Test]
@@ -146,7 +147,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Even);
 
-            Assert.AreEqual(8, result.Total);
+            Assert.AreEqual(new BigInteger(8), result.Total);
             Assert.AreEqual(8, result.Contributions.Count);
         }
 
@@ -159,14 +160,14 @@ namespace Tower.Tests
             // 同数 → 应当拿到正交分
             run.Place(C(FaceId.Left, 0, 2), 2);
             var same = Scorer.Evaluate(_topo, run, C(FaceId.Front, 0, 0), 2, ScoringConfig.Even);
-            Assert.AreEqual(1, same.Total, "顶点邻居同数应给正交分");
+            Assert.AreEqual(new BigInteger(1), same.Total, "顶点邻居同数应给正交分");
             Assert.AreEqual(Scorer.RuleOrthoSame, same.Contributions[0].RuleId);
 
             // 异数 → 不该给对角分
             var run2 = new RunState();
             run2.Place(C(FaceId.Left, 0, 2), 3);
             var diff = Scorer.Evaluate(_topo, run2, C(FaceId.Front, 0, 0), 1, ScoringConfig.Even);
-            Assert.AreEqual(0, diff.Total, "顶点邻居异数不能按对角的规则给分");
+            Assert.AreEqual(new BigInteger(0), diff.Total, "顶点邻居异数不能按对角的规则给分");
         }
 
         [Test]
@@ -179,7 +180,7 @@ namespace Tower.Tests
 
             var result = Scorer.Evaluate(_topo, run, C(FaceId.Front, 1, 1), 1, ScoringConfig.Default);
 
-            int sum = 0;
+            BigInteger sum = 0;
             foreach (var c in result.Contributions) sum += c.Amount;
             Assert.AreEqual(sum, result.Total);
         }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Tower.Core
 {
@@ -14,11 +15,12 @@ namespace Tower.Core
 
         public string Id => _definition.Id;
         public string Name => _definition.Name;
-        public string Text => _definition.Text;
+        public string Text => _definition.Describe(StackCount);
+        public int StackCount { get; private set; } = 1;
+        protected BigInteger Amount => _definition.AmountAt(StackCount);
         public CardKind Kind => _definition.Kind;
 
-        public virtual void OnAcquire(RunState run) { }
-        public virtual void OnRemove(RunState run) { }
+        public void AddStack() => StackCount++;
         public virtual void Modify(PlacementContext ctx, List<ScoreContribution> contributions) { }
         public virtual void OnPlacementScored(PlacementContext ctx, ScoringResult result) { }
     }
@@ -32,10 +34,11 @@ namespace Tower.Core
         {
             if (ctx.DieIndex != 2) return;
 
+            BigInteger multiplier = Amount;
             for (int i = 0; i < contributions.Count; i++)
             {
                 ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount * 2);
+                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount * multiplier);
             }
         }
     }
@@ -55,7 +58,7 @@ namespace Tower.Core
                 int value = ctx.Run.ValueAt(neighbor.CellId);
                 if (value == 0 || value != ctx.Value) continue;
 
-                contributions.Add(new ScoreContribution(neighbor.CellId, RuleId, 1));
+                contributions.Add(new ScoreContribution(neighbor.CellId, RuleId, Amount));
             }
         }
     }
@@ -64,7 +67,6 @@ namespace Tower.Core
     internal sealed class EmptyBonusCard : CardEffectBase
     {
         public const string RuleId = CardCatalog.EmptyBonusRule;
-        public const int Bonus = 6;
 
         public EmptyBonusCard() : base(CardCatalog.EmptyBonus) { }
 
@@ -76,7 +78,7 @@ namespace Tower.Core
             if (history.Count == 0) return;                       // 第一回合没有"上一回合"
             if (history[history.Count - 1].Score != 0) return;
 
-            contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Bonus));
+            contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Amount));
         }
     }
 
@@ -91,7 +93,7 @@ namespace Tower.Core
             {
                 if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
                 ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + 1);
+                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + Amount);
             }
         }
     }
@@ -99,13 +101,9 @@ namespace Tower.Core
     /// <summary>连击：连续 2 次命中 R1 后，下一次 R1 +2（状态只在正式结算时更新）。</summary>
     internal sealed class ComboCard : CardEffectBase
     {
-        public const int Bonus = 2;
         private int _streak;
 
         public ComboCard() : base(CardCatalog.Combo) { }
-
-        public override void OnAcquire(RunState run) { _streak = 0; }
-        public override void OnRemove(RunState run) { _streak = 0; }
 
         public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
         {
@@ -115,7 +113,7 @@ namespace Tower.Core
             {
                 if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
                 ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + Bonus);
+                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + Amount);
                 return;
             }
         }
@@ -144,7 +142,6 @@ namespace Tower.Core
     internal sealed class FirstPlusCard : CardEffectBase
     {
         public const string RuleId = CardCatalog.FirstPlusRule;
-        public const int Bonus = 2;
 
         public FirstPlusCard() : base(CardCatalog.FirstPlus) { }
 
@@ -155,7 +152,7 @@ namespace Tower.Core
             for (int i = 0; i < contributions.Count; i++)
             {
                 if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
-                contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Bonus));
+                contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Amount));
                 return;
             }
         }

@@ -1,3 +1,4 @@
+using BigInteger = System.Numerics.BigInteger;
 using System;
 using System.Collections.Generic;
 using TMPro;
@@ -17,6 +18,10 @@ namespace Tower.Unity.View
         public PlanetSpin Spin;
         public Camera Cam;
         [SerializeField] private PlanetArtPresentation art;
+        [SerializeField] private bool showStartMenu;
+
+        private TowerAudio _audio;
+        private bool _quitting;
 
         [Header("一局参数")]
         public ulong Seed = 20261110UL;
@@ -55,6 +60,9 @@ namespace Tower.Unity.View
         private NetView _net;
         private CardBarView _cardBar;
         private CardChoiceView _cardChoice;
+        private CanvasGroup _gameUi;
+        private GameMenuView _menu;
+        private float? _timeScaleBeforeSettings;
 
         private enum PointerMode
         {
@@ -80,7 +88,7 @@ namespace Tower.Unity.View
         private int _dragDie = -1;
         private int _hoverCell = -1;
         private bool _hoverValid;
-        private int _hoverScore;
+        private BigInteger _hoverScore;
         private string _previewDetail = string.Empty;
         private int _previewCell = -1;
 
@@ -111,6 +119,7 @@ namespace Tower.Unity.View
             public float Delay;
             public float Life = 0.8f;
             public Color BaseColor;
+            public bool IsOrdinaryScore;
         }
 
         private void Start()
@@ -120,19 +129,24 @@ namespace Tower.Unity.View
             if (Spin == null) Spin = GetComponent<PlanetSpin>();
             if (Spin == null) Spin = gameObject.AddComponent<PlanetSpin>();   // 白盒期自动挂，省得手动配
             if (Cam == null) Cam = Camera.main;
+            _audio = GetComponent<TowerAudio>();
 
             RectTransform uiRoot = UiFactory.EnsureUiRoot();
             if (uiRoot != null)
             {
-                _tray = DiceTrayView.Create(uiRoot, art != null ? art.BuildingIcon : (Func<int, Sprite>)null);
+                var gameUiRoot = UiFactory.CreateRect(uiRoot, "Game UI", Vector2.zero, Vector2.one,
+                    new Vector2(.5f, .5f), Vector2.zero, Vector2.zero);
+                _gameUi = gameUiRoot.gameObject.AddComponent<CanvasGroup>();
+
+                _tray = DiceTrayView.Create(gameUiRoot, art != null ? art.BuildingIcon : (Func<int, Sprite>)null);
                 _tray.RerollClicked += OnRerollClicked;
-                _ghost = DragGhostView.Create(uiRoot);
-                _hud = HudView.Create(uiRoot);
-                _result = ResultPanelView.Create(uiRoot);
+                _ghost = DragGhostView.Create(gameUiRoot);
+                _hud = HudView.Create(gameUiRoot);
+                _result = ResultPanelView.Create(gameUiRoot);
                 _result.RestartSameClicked += RestartSameSeed;
                 _result.RestartNewClicked += RestartNewSeed;
 
-                _debug = DebugPanelView.Create(uiRoot);
+                _debug = DebugPanelView.Create(gameUiRoot, () => _audio?.PlayUi(TowerAudioCue.ButtonClick));
                 _debug.ForceDieClicked += OnDebugForceDie;
                 _debug.SkipTurnClicked += OnDebugSkipTurn;
                 _debug.FillBoardClicked += OnDebugFillBoard;
@@ -143,12 +157,21 @@ namespace Tower.Unity.View
                 _debug.PopupDelta += OnDebugPopupDelta;
                 _debug.NetViewClicked += OnDebugToggleNet;
 
-                _net = NetView.Create(uiRoot);
+                _net = NetView.Create(gameUiRoot);
 
-                _cardBar = CardBarView.Create(uiRoot);
-                _cardChoice = CardChoiceView.Create(uiRoot);
+                _cardBar = CardBarView.Create(gameUiRoot);
+                _cardChoice = CardChoiceView.Create(gameUiRoot);
                 _cardChoice.CardPicked += OnCardPicked;
-                _cardChoice.CardReplaced += OnCardReplaced;
+
+                _menu = new GameMenuView(uiRoot, StartFromMenu, () => SetSettingsOpen(true),
+                    () => SetSettingsOpen(false), QuitGame, _audio);
+                if (showStartMenu && AutoPlayTurns <= 0)
+                {
+                    gameUiRoot.gameObject.SetActive(false);
+                    _menu.ShowTitle();
+                    _audio?.ShowTitle();
+                    return;
+                }
             }
 
             NewRun();
@@ -158,6 +181,7 @@ namespace Tower.Unity.View
 
         private void OnDestroy()
         {
+            if (_timeScaleBeforeSettings.HasValue) Time.timeScale = _timeScaleBeforeSettings.Value;
             if (_tray != null) _tray.RerollClicked -= OnRerollClicked;
             if (_result != null)
             {
@@ -179,7 +203,6 @@ namespace Tower.Unity.View
             if (_cardChoice != null)
             {
                 _cardChoice.CardPicked -= OnCardPicked;
-                _cardChoice.CardReplaced -= OnCardReplaced;
             }
             UnsubscribeRun();
         }
@@ -192,12 +215,22 @@ namespace Tower.Unity.View
             _run.RunFinished -= OnRunFinished;
         }
 
+        private void StartFromMenu()
+        {
+            _audio?.PlayUi(TowerAudioCue.StartGame);
+            NewRun();
+        }
+
         public void NewRun()
         {
+            SetSettingsOpen(false);
+            if (_gameUi) _gameUi.gameObject.SetActive(true);
+            _menu?.ShowGame();
             UnsubscribeRun();
             CancelPointer();
             ClearHover();
             ClearFloating();
+            _audio?.StartRun();
             _pendingKind = PendingKind.None;
             _pendingRemaining = 0f;
             _accelerateUntil = 0f;
@@ -229,6 +262,7 @@ namespace Tower.Unity.View
         /// <summary>结算面板：原种子重开。</summary>
         public void RestartSameSeed()
         {
+            _audio?.PlayUi(TowerAudioCue.Restart);
             NewRun();
         }
 
@@ -236,12 +270,63 @@ namespace Tower.Unity.View
         public void RestartNewSeed()
         {
             Seed = (ulong)System.DateTime.Now.Ticks;
-            NewRun();
+            RestartSameSeed();
+        }
+
+        private void SetSettingsOpen(bool open)
+        {
+            if (_menu == null || _timeScaleBeforeSettings.HasValue == open) return;
+
+            if (open)
+            {
+                CancelPointer();
+                ClearHover();
+                _timeScaleBeforeSettings = Time.timeScale;
+                Time.timeScale = 0f;
+                _audio?.PauseGameplay(true);
+                _audio?.PlayUi(TowerAudioCue.SettingsOpen);
+            }
+            else
+            {
+                Time.timeScale = _timeScaleBeforeSettings.Value;
+                _timeScaleBeforeSettings = null;
+                _audio?.PauseGameplay(false);
+                _audio?.PlayUi(TowerAudioCue.SettingsClose);
+                if (_audio) PlayerPrefs.Save();
+            }
+
+            _gameUi.blocksRaycasts = !open;
+            _gameUi.interactable = !open;
+            _menu.ShowSettings(open);
+        }
+
+        private void QuitGame()
+        {
+            if (_quitting) return;
+            _quitting = true;
+            _audio?.PlayUi(TowerAudioCue.ButtonClick);
+            StartCoroutine(ExitAfterClick());
+        }
+
+        private System.Collections.IEnumerator ExitAfterClick()
+        {
+            if (_audio && _audio.EffectsVolume > 0f)
+                yield return new WaitForSecondsRealtime(.1f);
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         private void Update()
         {
-            if (_run == null) return;
+            if (_run == null || _quitting) return;
+            if (_timeScaleBeforeSettings.HasValue)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape)) SetSettingsOpen(false);
+                return;
+            }
 
             TickPendingTurn();
             HandlePointer();
@@ -267,7 +352,8 @@ namespace Tower.Unity.View
             if (Spin != null && Spin.IsTransitioning) return;
             if (_result != null && _result.IsVisible) return;
 
-            _cardChoice.Show(_run.OfferedCards, _run.CardSlots, _run.CardChoicesMade + 1, 6);
+            _cardChoice.Show(_run);
+            _audio?.PlayUi(TowerAudioCue.CardOffer);
         }
 
         // ------------------------------------------------------------------
@@ -293,6 +379,12 @@ namespace Tower.Unity.View
             }
 
             Vector2 mouse = Input.mousePosition;
+            if (_mode == PointerMode.None &&
+                (_menu?.IsOverSettingsButton(mouse) == true || _cardBar?.Contains(mouse) == true))
+            {
+                ClearHover();
+                return;
+            }
 
             if (Input.GetMouseButtonDown(0))
             {
@@ -424,6 +516,7 @@ namespace Tower.Unity.View
                     if (_tray != null) _ghost.FlyBack(_tray.SlotScreenPosition(die));
                     else _ghost.Hide();
                 }
+                _audio?.PlayGame(TowerAudioCue.BuildingReturn);
                 ShowMessage("只能放在当前区域的空格里");
             }
         }
@@ -434,6 +527,7 @@ namespace Tower.Unity.View
             if (_dragDie != _run.PlacedThisTurn) return;
 
             _mode = PointerMode.Dragging;
+            _audio?.PlayGame(TowerAudioCue.BuildingPickup);
 
             if (_ghost != null)
             {
@@ -539,9 +633,13 @@ namespace Tower.Unity.View
             if (Planet != null) Planet.ClearPreview();
         }
 
-        private void CancelPointer()
+        private void CancelPointer(bool playSound = false)
         {
-            if (_mode == PointerMode.Dragging && _ghost != null) _ghost.Hide();
+            if (_mode == PointerMode.Dragging)
+            {
+                if (playSound) _audio?.PlayGame(TowerAudioCue.BuildingCancel);
+                if (_ghost != null) _ghost.Hide();
+            }
 
             ResetPointerState();
             ClearHoverHighlight();
@@ -590,6 +688,7 @@ namespace Tower.Unity.View
 
             if (_run.Reroll(0b111))
             {
+                _audio?.PlayGame(TowerAudioCue.Reroll);
                 RefreshTray();
                 ShowMessage("重掷完成");
             }
@@ -598,7 +697,7 @@ namespace Tower.Unity.View
         private void RefreshTray()
         {
             if (_tray != null && _run != null) _tray.Refresh(_run);
-            if (_cardBar != null && _run != null) _cardBar.Refresh(_run.CardSlots);
+            if (_cardBar != null && _run != null) _cardBar.Refresh(_run.OwnedCards);
             RefreshHud();
             RefreshDebugViews();
         }
@@ -668,7 +767,7 @@ namespace Tower.Unity.View
             _hud.SetMessage(Time.unscaledTime < _messageUntil ? _message : string.Empty);
         }
 
-        private int PreviewScoreFor(int cellId)
+        private BigInteger PreviewScoreFor(int cellId)
         {
             if (_run == null || _topology == null) { _previewDetail = string.Empty; return 0; }
             if (_run.PlacedThisTurn >= _run.Dice.Count) { _previewDetail = string.Empty; return 0; }
@@ -684,7 +783,7 @@ namespace Tower.Unity.View
             if (result == null || result.Contributions.Count == 0) return string.Empty;
 
             var order = new List<string>(4);
-            var sums = new Dictionary<string, int>(4);
+            var sums = new Dictionary<string, BigInteger>(4);
 
             for (int i = 0; i < result.Contributions.Count; i++)
             {
@@ -701,7 +800,7 @@ namespace Tower.Unity.View
             var builder = new System.Text.StringBuilder();
             for (int i = 0; i < order.Count; i++)
             {
-                int amount = sums[order[i]];
+                BigInteger amount = sums[order[i]];
                 if (amount <= 0) continue;
                 if (builder.Length > 0) builder.Append('、');
                 builder.Append(order[i]).Append('+').Append(amount);
@@ -741,7 +840,7 @@ namespace Tower.Unity.View
         {
             if (_run == null) return;
 
-            if (Input.GetKeyDown(KeyCode.Escape)) CancelPointer();
+            if (Input.GetKeyDown(KeyCode.Escape)) CancelPointer(playSound: true);
 
             if (Input.GetKeyDown(KeyCode.F1) && _debug != null)
             {
@@ -756,12 +855,7 @@ namespace Tower.Unity.View
                 if (_net.IsVisible) _net.Refresh(_run);
             }
 
-            if (Input.GetKeyDown(KeyCode.R) && _run.Phase == TurnPhase.Placing
-                && !IsInputLocked() && _mode != PointerMode.Dragging)
-            {
-                if (_run.Reroll(0b111)) RefreshTray();
-                else ShowMessage("本回合不能重掷（已经重掷过，或已经开始放置）");
-            }
+            if (Input.GetKeyDown(KeyCode.R)) OnRerollClicked();
         }
 
         // ------------------------------------------------------------------
@@ -787,6 +881,10 @@ namespace Tower.Unity.View
             if (art != null) art.HighlightRegion(_run.CurrentFace);
             if (Spin != null) Spin.FocusFace(_run.CurrentFace, Cam);
 
+            if (_run.State.TurnIndex > 0)
+                _audio?.PlayGame(_run.State.TurnIndex % _run.Settings.TurnsPerRound == 0
+                    ? TowerAudioCue.RoundStart : TowerAudioCue.TurnTransition);
+
             RefreshTray();
             ShowMessage($"第 {_run.State.TurnIndex + 1} 回合 · {_run.CurrentFace} 区域");
             if (_hud != null) _hud.PushLog($"第 {_run.State.TurnIndex + 1} 回合 · {_run.CurrentFace}");
@@ -805,6 +903,7 @@ namespace Tower.Unity.View
                 Planet.HighlightRegion(_run.CurrentFace);
             }
 
+            _audio?.PlayGame(TowerAudioCue.BuildingPlace);
             if (art != null) art.Place(result);
             RefreshTray();
             if (_hud != null)
@@ -823,7 +922,7 @@ namespace Tower.Unity.View
                 bool fromCard = contribution.RuleId != null && contribution.RuleId.StartsWith("C.");
                 var origin = art != null && source.Label != null ? source.Label.transform.position : source.Face.bounds.center;
                 SpawnFloating(origin, $"+{contribution.Amount}",
-                    fromCard ? new Color(0.88f, 0.66f, 1f) : new Color(1f, 0.93f, 0.65f), delay);
+                    fromCard ? new Color(0.88f, 0.66f, 1f) : new Color(1f, 0.93f, 0.65f), delay, !fromCard);
                 delay += popupInterval;
             }
 
@@ -858,7 +957,7 @@ namespace Tower.Unity.View
             if (art != null) art.HighlightRegion(null);
             RefreshTray();
 
-            int bestScore = 0;
+            BigInteger bestScore = 0;
             int bestTurn = 1;
             foreach (TurnRecord record in _run.State.History)
             {
@@ -869,6 +968,7 @@ namespace Tower.Unity.View
                 }
             }
 
+            _audio?.PlayResult(_run.IsSuccess);
             if (_result != null)
             {
                 _result.Show(_run.State.TotalScore, _run.State.TargetScore, _run.IsSuccess, bestScore, bestTurn);
@@ -972,16 +1072,9 @@ namespace Tower.Unity.View
             if (_hud != null) _hud.PushLog("导出 CSV");
         }
 
-        private void OnDebugNewSeed()
-        {
-            Seed = (ulong)System.DateTime.Now.Ticks;
-            NewRun();
-        }
+        private void OnDebugNewSeed() => RestartNewSeed();
 
-        private void OnDebugRestart()
-        {
-            NewRun();
-        }
+        private void OnDebugRestart() => RestartSameSeed();
 
         private void OnDebugTransitionDelta(float delta)
         {
@@ -1011,31 +1104,20 @@ namespace Tower.Unity.View
         {
             if (_run == null) return;
 
-            if (_run.ChooseCard(offeredIndex, -1))
-            {
-                _cardChoice.Hide();
-                RefreshTray();
-                ShowMessage("获得卡牌");
-            }
-        }
+            if (!_run.ChooseCard(offeredIndex)) return;
 
-        private void OnCardReplaced(int offeredIndex, int slot)
-        {
-            if (_run == null) return;
-
-            if (_run.ChooseCard(offeredIndex, slot))
-            {
-                _cardChoice.Hide();
-                RefreshTray();
-                ShowMessage("已替换卡槽");
-            }
+            CardChoiceRecord choice = _run.State.CardHistory[_run.CardChoicesMade - 1];
+            _cardChoice.Hide();
+            RefreshTray();
+            _audio?.PlayUi(TowerAudioCue.CardAcquire);
+            ShowMessage(choice.StackCount > 1 ? $"卡牌已强化 · {choice.StackCount} 张" : "获得卡牌");
         }
 
         // ------------------------------------------------------------------
         // 飘字
         // ------------------------------------------------------------------
 
-        private void SpawnFloating(Vector3 worldPos, string text, Color color, float delay)
+        private void SpawnFloating(Vector3 worldPos, string text, Color color, float delay, bool isOrdinaryScore)
         {
             var go = new GameObject("Fx");
             go.transform.position = worldPos;
@@ -1053,6 +1135,7 @@ namespace Tower.Unity.View
             tmp.rectTransform.sizeDelta = new Vector2(0.7f, 0.35f);
             tmp.sortingOrder = 100;
             tmp.raycastTarget = false;
+            tmp.enabled = false;
 
             go.transform.rotation = Cam != null ? Cam.transform.rotation : Quaternion.identity;
 
@@ -1064,11 +1147,14 @@ namespace Tower.Unity.View
                 Delay = delay,
                 Life = PopupLife,
                 BaseColor = color,
+                IsOrdinaryScore = isOrdinaryScore,
             });
         }
 
         private void AnimateFloating(float dt)
         {
+            bool playScore = false;
+            bool playBonus = false;
             for (int i = _floatings.Count - 1; i >= 0; i--)
             {
                 Floating f = _floatings[i];
@@ -1084,6 +1170,13 @@ namespace Tower.Unity.View
                     continue;
                 }
 
+                if (!f.Text.enabled)
+                {
+                    f.Text.enabled = true;
+                    playScore = true;
+                    playBonus |= !f.IsOrdinaryScore;
+                }
+
                 // 「跳一下」：快速上浮 + 由大缩小 + 后段淡出
                 float pop = 1f - t;
                 float scale = art != null ? art.WorldScale : 1f;
@@ -1094,6 +1187,7 @@ namespace Tower.Unity.View
                 c.a = t < 0.55f ? 1f : 1f - (t - 0.55f) / 0.45f;
                 f.Text.color = c;
             }
+            if (playScore) _audio?.PlayScore(playBonus);
         }
 
         private void ClearFloating()
@@ -1123,16 +1217,9 @@ namespace Tower.Unity.View
                     return;
                 }
 
-                // 调试自动打时把三选一也自动选掉（优先空槽，满槽就换 1 号槽）
                 if (_run.HasPendingCardChoice)
                 {
-                    int slot = -1;
-                    for (int i = 0; i < _run.CardSlots.Count; i++)
-                    {
-                        if (_run.CardSlots[i] == null) { slot = i; break; }
-                    }
-                    if (slot < 0) slot = 0;
-                    _run.ChooseCard(0, slot);
+                    _run.ChooseCard(0);
                     if (_cardChoice != null) _cardChoice.Hide();
                     RefreshTray();
                     continue;
@@ -1142,7 +1229,7 @@ namespace Tower.Unity.View
 
                 int value = _run.Dice[_run.PlacedThisTurn];
                 int bestCell = -1;
-                int bestScore = int.MinValue;
+                BigInteger bestScore = int.MinValue;
 
                 foreach (int cell in _run.EmptyCellsOnCurrentFace())
                 {

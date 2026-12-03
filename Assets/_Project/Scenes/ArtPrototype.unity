@@ -195,6 +195,7 @@ GameObject:
   - component: {fileID: 756688274}
   - component: {fileID: 756688273}
   - component: {fileID: 756688275}
+  - component: {fileID: 756688279}
   m_Layer: 0
   m_Name: Board
   m_TagString: Untagged
@@ -269,6 +270,7 @@ MonoBehaviour:
   art: {fileID: 995649212}
   Seed: 20261110
   TargetScore: 170
+  showStartMenu: 1
   AutoPlayTurns: 0
   slowPopups: 0
   dragThresholdPx: 6
@@ -364,7 +366,7 @@ Transform:
   m_GameObject: {fileID: 960808817}
   serializedVersion: 2
   m_LocalRotation: {x: 0.12698111, y: -0.20219551, z: 0.026449507, w: 0.9707179}
-  m_LocalPosition: {x: 27, y: 18, z: -62}
+  m_LocalPosition: {x: 30.24, y: 20.16, z: -69.44}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -447,6 +449,8 @@ MonoBehaviour:
   reflectionStrength: 0.976
   waveSpeed: 2.37
   radius: 0.416
+  playbackSpeed: 2.9
+  duration: 0.42
   shader: {fileID: 4800000, guid: dd3db0a4b40da8e409870a83bb43c056, type: 3}
   activation: 0
 --- !u!114 &960808822
@@ -667,6 +671,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   ripple: {fileID: 960808821}
   splashPrefab: {fileID: 9121884755868689352, guid: 2252809b61832cb4ca4e9d18996b98db, type: 3}
+  splashPlaybackSpeed: 2.4
   birdPrefab: {fileID: 7472744859986802901, guid: 77007f5bd1bc81e4596db2130c078649, type: 3}
 --- !u!4 &1797201933
 Transform:
@@ -748,3 +753,66 @@ SceneRoots:
   - {fileID: 1068628689}
   - {fileID: 756688274}
   - {fileID: 2099241919}
+--- !u!114 &756688279
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 756688271}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 423f7b99b2624004af19f8e59b5f561b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  clips:
+  - cue: 0
+    clip: {fileID: 8300000, guid: 9e65e1a10d53451386730f52674603ec, type: 3}
+  - cue: 1
+    clip: {fileID: 8300000, guid: 0d60f02ddd2246d181d7f0d59ea785fa, type: 3}
+  - cue: 2
+    clip: {fileID: 8300000, guid: b7d4a44073924239bb55e58cf8084d49, type: 3}
+  - cue: 3
+    clip: {fileID: 8300000, guid: 645b59ad132b448a88e70a89352a5f42, type: 3}
+  - cue: 4
+    clip: {fileID: 8300000, guid: 926e0a3485e9428f985f0f1fb4cf735c, type: 3}
+  - cue: 5
+    clip: {fileID: 8300000, guid: 6b3b4a79b3bd419e9d371f14c9b5eb58, type: 3}
+  - cue: 6
+    clip: {fileID: 8300000, guid: f4a602f302e647ab913fe3466ed4914a, type: 3}
+  - cue: 7
+    clip: {fileID: 8300000, guid: f169facd7eb74356999e91126238ac03, type: 3}
+  - cue: 8
+    clip: {fileID: 8300000, guid: a24792679121473099f88e747d3f26e8, type: 3}
+  - cue: 9
+    clip: {fileID: 8300000, guid: 6dc65b33c3ac40768c0b0d06d1155659, type: 3}
+  - cue: 10
+    clip: {fileID: 8300000, guid: fcf781ed53fa4100804e135da9f91fb9, type: 3}
+  - cue: 11
+    clip: {fileID: 8300000, guid: eb36aa4063d74f14a7f0bf67b2908a83, type: 3}
+  - cue: 12
+    clip: {fileID: 8300000, guid: c5f6b514e71148df9a7ec4410e2ae262, type: 3}
+  - cue: 13
+    clip: {fileID: 8300000, guid: 6026370794ce49998fcfe2b8087db221, type: 3}
+  - cue: 14
+    clip: {fileID: 8300000, guid: dce351af59464ba489343529dbde51c1, type: 3}
+  - cue: 15
+    clip: {fileID: 8300000, guid: cde8281ad46f447385025e21de8f901a, type: 3}
+  - cue: 16
+    clip: {fileID: 8300000, guid: 7390843614bf402b850a49666fc1d575, type: 3}
+  - cue: 17
+    clip: {fileID: 8300000, guid: 98cfe007805340209dca4150ac584826, type: 3}
+  - cue: 18
+    clip: {fileID: 8300000, guid: 6e4b5c28030e4ee5ae4db6eea14331dc, type: 3}
+  - cue: 19
+    clip: {fileID: 8300000, guid: 5b118206ddc74d45b417b302fe45b70c, type: 3}
+  - cue: 20
+    clip: {fileID: 8300000, guid: 667d7ee2714543fbbf0eb8a43dec2d53, type: 3}
+  - cue: 21
+    clip: {fileID: 8300000, guid: 72b815a8346a4c9fb6d19cf1bb2a79a9, type: 3}
+  - cue: 22
+    clip: {fileID: 8300000, guid: f0ab55053be948858489af722fad5c8c, type: 3}
+  - cue: 23
+    clip: {fileID: 8300000, guid: aa40b25d7e9e46d8a1fa1d07d3f0c7ba, type: 3}
+  - cue: 24
+    clip: {fileID: 8300000, guid: 34b0af07356a4327a1e8b2ec818167ee, type: 3}
