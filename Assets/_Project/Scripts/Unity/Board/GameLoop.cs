@@ -91,6 +91,8 @@ namespace Tower.Unity.View
         private BigInteger _hoverScore;
         private string _previewDetail = string.Empty;
         private int _previewCell = -1;
+        private int _dragScoreCell = -1;
+        private int _dragScoreValue;
 
         private PendingKind _pendingKind;
         /// <summary>还要等多久（按跳分时间计，加速时消耗得更快）。</summary>
@@ -349,7 +351,7 @@ namespace Tower.Unity.View
             }
 
             if (!_run.HasPendingCardChoice || _cardChoice.IsVisible) return;
-            if (Spin != null && Spin.IsTransitioning) return;
+            if (_pendingKind != PendingKind.None || (Spin != null && Spin.IsTransitioning)) return;
             if (_result != null && _result.IsVisible) return;
 
             _cardChoice.Show(_run);
@@ -400,6 +402,7 @@ namespace Tower.Unity.View
 
             if (Input.GetMouseButtonUp(0))
             {
+                if (_mode == PointerMode.Dragging) UpdateDrag(mouse);
                 OnRelease();
                 return;
             }
@@ -502,10 +505,10 @@ namespace Tower.Unity.View
             ResetPointerState();
 
             if (mode != PointerMode.Dragging) return;
+            ClearHoverHighlight();
 
             if (valid && cell >= 0)
             {
-                ClearHoverHighlight();
                 PlaceAt(cell);
                 if (_ghost != null) _ghost.Hide();
             }
@@ -553,8 +556,8 @@ namespace Tower.Unity.View
             {
                 _hoverValid = true;
                 _hoverCell = cell;
-                _hoverScore = PreviewScoreFor(cell);
                 SetPreview(cell, hoverColor);
+                RefreshDragScoring(cell);
             }
             else
             {
@@ -565,6 +568,26 @@ namespace Tower.Unity.View
             }
 
             if (_ghost != null) _ghost.SetValid(valid || cell < 0);
+        }
+
+        private void RefreshDragScoring(int cell)
+        {
+            int value = _run.Dice[_dragDie];
+            if (_dragScoreCell == cell && _dragScoreValue == value) return;
+
+            _dragScoreCell = cell;
+            _dragScoreValue = value;
+            ScoringResult result = _run.PreviewPlacement(cell, includeCardActivations: true);
+            _hoverScore = result.Total;
+            _previewDetail = DescribeContributions(result);
+            if (art != null) art.ShowScoreSources(Cam, cell, result.Contributions);
+            else if (Planet != null) Planet.ShowScoreSources(cell, result.Contributions);
+            if (_cardBar != null) _cardBar.HighlightTriggeredCards(result.TriggeredCardIds);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused && _mode == PointerMode.Dragging) CancelPointer();
         }
 
         /// <summary>没按鼠标时，鼠标悬停在可放置格上就给高亮 + 预览。</summary>
@@ -628,6 +651,14 @@ namespace Tower.Unity.View
 
         private void ClearHoverHighlight()
         {
+            if (_dragScoreCell >= 0)
+            {
+                _dragScoreCell = -1;
+                if (art != null) art.ClearScoreSources();
+                else if (Planet != null) Planet.ClearScoreSources();
+                if (_cardBar != null) _cardBar.HighlightTriggeredCards(null);
+            }
+
             if (_previewCell < 0) return;
             _previewCell = -1;
             if (Planet != null) Planet.ClearPreview();
@@ -697,7 +728,7 @@ namespace Tower.Unity.View
         private void RefreshTray()
         {
             if (_tray != null && _run != null) _tray.Refresh(_run);
-            if (_cardBar != null && _run != null) _cardBar.Refresh(_run.OwnedCards);
+            if (_cardBar != null && _run != null) _cardBar.Refresh(_run);
             RefreshHud();
             RefreshDebugViews();
         }
@@ -777,7 +808,7 @@ namespace Tower.Unity.View
             return result.Total;
         }
 
-        /// <summary>把这一手的来源拼成「边同数+2、斜同数+2、角异数+1」。</summary>
+        /// <summary>把这一手的来源拼成「边同数+2、角异数+1、混合街区+3」。</summary>
         private static string DescribeContributions(ScoringResult result)
         {
             if (result == null || result.Contributions.Count == 0) return string.Empty;
@@ -812,9 +843,8 @@ namespace Tower.Unity.View
         {
             if (ruleId == Scorer.RuleOrthoSame) return "边同数";
             if (ruleId == Scorer.RuleDiagDiff) return "角异数";
-            if (ruleId == CardCatalog.DiagSameRule) return "斜同数";
-            if (ruleId == CardCatalog.EmptyBonusRule) return "空手补偿";
-            if (ruleId == CardCatalog.FirstPlusRule) return "首骰";
+            if (ruleId != null && ruleId.StartsWith("C.", StringComparison.Ordinal))
+                return CardCatalog.Find(ruleId.Substring(2))?.Name ?? "卡牌";
             return "卡牌";
         }
 
@@ -882,8 +912,7 @@ namespace Tower.Unity.View
             if (Spin != null) Spin.FocusFace(_run.CurrentFace, Cam);
 
             if (_run.State.TurnIndex > 0)
-                _audio?.PlayGame(_run.State.TurnIndex % _run.Settings.TurnsPerRound == 0
-                    ? TowerAudioCue.RoundStart : TowerAudioCue.TurnTransition);
+                _audio?.PlayGame(TowerAudioCue.TurnTransition);
 
             RefreshTray();
             ShowMessage($"第 {_run.State.TurnIndex + 1} 回合 · {_run.CurrentFace} 区域");
@@ -1110,7 +1139,8 @@ namespace Tower.Unity.View
             _cardChoice.Hide();
             RefreshTray();
             _audio?.PlayUi(TowerAudioCue.CardAcquire);
-            ShowMessage(choice.StackCount > 1 ? $"卡牌已强化 · {choice.StackCount} 张" : "获得卡牌");
+            ShowMessage(choice.WasUpgrade ? $"卡牌已升级 · 等级 {choice.LevelAfterChoice}"
+                : $"获得卡牌 · 等级 {choice.LevelAfterChoice}");
         }
 
         // ------------------------------------------------------------------

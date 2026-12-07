@@ -72,6 +72,7 @@ namespace Tower.Unity.View
             var normals = new List<Vector3>(result.Count);
             var tangents = new List<Vector4>(result.Count);
             var uvs = new List<Vector2>(result.Count);
+            var quadrants = new List<Vector2>(result.Count);
             foreach (var vertex in result)
             {
                 Vector3 p = project(vertex.Position);
@@ -84,6 +85,7 @@ namespace Tower.Unity.View
                 var tangent = (right*vertex.Tangent.x + up*vertex.Tangent.y + forward*vertex.Tangent.z).normalized;
                 tangents.Add(new Vector4(tangent.x,tangent.y,tangent.z,vertex.Tangent.w));
                 uvs.Add(vertex.UV);
+                quadrants.Add(new Vector2(vertex.Position.x, vertex.Position.z));
             }
             var mesh = new Mesh {name = "Deformed Building Module"};
             if (result.Count > ushort.MaxValue) mesh.indexFormat = IndexFormat.UInt32;
@@ -91,6 +93,7 @@ namespace Tower.Unity.View
             mesh.SetNormals(normals);
             mesh.SetTangents(tangents);
             mesh.SetUVs(0,uvs);
+            mesh.SetUVs(1,quadrants);
             mesh.subMeshCount = batches.Length;
             for (int i = 0; i < batches.Length; i++) mesh.SetTriangles(batches[i],i,false);
             mesh.RecalculateBounds();

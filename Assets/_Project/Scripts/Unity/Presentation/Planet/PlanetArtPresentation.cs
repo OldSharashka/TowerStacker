@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Tower.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Serialization;
 
 namespace Tower.Unity.View
 {
@@ -11,11 +12,13 @@ namespace Tower.Unity.View
         [SerializeField] private PlanetMeshBuilder board;
         [SerializeField] private PlanetBuildingProfile buildings;
         [SerializeField] private Material gridMaterial;
-        [SerializeField] private Material placementFaceGlowMaterial;
+        [FormerlySerializedAs("placementAreaGlowMaterial")]
+        [SerializeField] private Material placementFaceGlassMaterial;
         [SerializeField] private PlanetPlacementEffects effects;
         private PlanetBuildingSurface surface;
         private Mesh gridMesh;
-        private PlacementFaceGlow placementFaceGlow;
+        private PlacementFaceGlass placementFaceGlass;
+        private Camera scoreOutlineCamera;
         public float WorldScale => transform.lossyScale.x;
 
         public Sprite BuildingIcon(int value)
@@ -28,8 +31,8 @@ namespace Tower.Unity.View
         {
             surface = new PlanetBuildingSurface(transform,buildings,board.radius);
             CreateGrid();
-            if (placementFaceGlowMaterial != null)
-                placementFaceGlow = new PlacementFaceGlow(transform, placementFaceGlowMaterial, board.radius);
+            if (placementFaceGlassMaterial != null)
+                placementFaceGlass = new PlacementFaceGlass(transform, placementFaceGlassMaterial, board.radius);
         }
 
         public void Place(PlacementResult placement)
@@ -38,10 +41,30 @@ namespace Tower.Unity.View
             effects.Play(placement.CellId,PlanetBuildingSurface.CellDirection(placement.CellId),board.radius);
         }
 
-        public void HighlightRegion(FaceId? face) => placementFaceGlow?.SetFace(face);
+        public void HighlightRegion(FaceId? face) => placementFaceGlass?.SetFace(face);
+
+        public void ShowScoreSources(Camera camera, int target, IReadOnlyList<ScoreContribution> contributions)
+        {
+            if (surface == null) return;
+            if (scoreOutlineCamera != camera) BuildingScoreOutlineFeature.ClearTargets(scoreOutlineCamera);
+            scoreOutlineCamera = camera;
+            surface.ShowScoreSources(target, contributions);
+            BuildingScoreOutlineFeature.SetTargets(camera, surface.ScoreOutlineTargets, surface.ScoreHalos,
+                transform, board.radius);
+        }
+
+        public void ClearScoreSources()
+        {
+            BuildingScoreOutlineFeature.ClearTargets(scoreOutlineCamera);
+            scoreOutlineCamera = null;
+            surface?.ClearScoreSources();
+        }
+
+        private void OnDisable() => ClearScoreSources();
 
         public void ResetArt()
         {
+            ClearScoreSources();
             surface?.Clear();
             HighlightRegion(null);
             effects.ResetEffects();
@@ -122,7 +145,7 @@ namespace Tower.Unity.View
         private void OnDestroy()
         {
             surface?.Dispose();
-            placementFaceGlow?.Dispose();
+            placementFaceGlass?.Dispose();
             if (gridMesh) Destroy(gridMesh);
         }
     }

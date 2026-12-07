@@ -6,7 +6,9 @@ namespace Tower.Unity.View
     internal enum TowerAudioCue
     {
         BuildingPickup, BuildingPlace, BuildingReturn, BuildingCancel, ScoreTick, ScoreBonus,
-        Reroll, TurnTransition, RoundStart, BirdsTakeoff,
+        Reroll, TurnTransition,
+        // Slot 8 was RoundStart. Preserve the serialized IDs used by existing scenes.
+        BirdsTakeoff = 9,
         ButtonClick, StartGame, SettingsOpen, SettingsClose, CardOffer, CardSelect, CardAcquire,
         CardReplace, CardBack, Restart, MenuMusic, GameMusic, Ocean, ResultWin, ResultFail
     }
@@ -26,7 +28,7 @@ namespace Tower.Unity.View
         private const float CrossfadeTime = .65f;
 
         [SerializeField] private Entry[] clips = Array.Empty<Entry>();
-        private readonly AudioClip[] library = new AudioClip[Enum.GetValues(typeof(TowerAudioCue)).Length];
+        private readonly AudioClip[] library = new AudioClip[(int)TowerAudioCue.ResultFail + 1];
         private readonly AudioSource[] music = new AudioSource[2];
         private AudioSource ocean;
         private AudioSource gameplay;

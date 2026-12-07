@@ -153,14 +153,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   radius: 1
+  scoreSourceMaterial: {fileID: 2100000, guid: 64dbf918832ca40a5ba0b7a6cf02db50, type: 2}
   faceGap: 0.02
   cellGap: 0.035
   emptyColor: {r: 0.28, g: 0.31, b: 0.36, a: 1}
-  regionTint: {r: 0.2, g: 0.24, b: 0.3, a: 1}
+  regionTint: {r: 0.26, g: 0.36, b: 0.42, a: 1}
   backingColor: {r: 0.1, g: 0.11, b: 0.14, a: 1}
-  frameColor: {r: 1, g: 0.82, b: 0.25, a: 1}
-  frameWidth: 0.03
-  frameLift: 0.015
   value1Color: {r: 0.95, g: 0.42, b: 0.32, a: 1}
   value2Color: {r: 0.35, g: 0.78, b: 0.45, a: 1}
   value3Color: {r: 0.36, g: 0.6, b: 0.95, a: 1}
@@ -289,7 +287,7 @@ Transform:
   m_GameObject: {fileID: 960808817}
   serializedVersion: 2
   m_LocalRotation: {x: 0.12698111, y: -0.20219551, z: 0.026449507, w: 0.9707179}
-  m_LocalPosition: {x: 1.512, y: 1.008, z: -3.472}
+  m_LocalPosition: {x: 1.6632, y: 1.1088, z: -3.8192}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

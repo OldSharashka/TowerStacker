@@ -23,6 +23,7 @@ namespace Tower.Unity.View
         public float radius = 1f;
         [SerializeField] private bool usePlanetArt;
         [SerializeField] private Material placementHighlightMaterial;
+        [SerializeField] private Material scoreSourceMaterial;
 
         [Tooltip("每个面整体向面心收缩的比例，用于面与面之间留一条细缝")]
         [Range(0f, 0.2f)]
@@ -36,9 +37,6 @@ namespace Tower.Unity.View
         public Color emptyColor = new Color(0.58f, 0.63f, 0.71f);
         public Color regionTint = new Color(0.80f, 0.84f, 0.92f);
         public Color backingColor = new Color(0.10f, 0.11f, 0.14f);
-        public Color frameColor = new Color(1f, 0.82f, 0.25f);
-        public float frameWidth = 0.03f;
-        public float frameLift = 0.015f;
         public Color value1Color = new Color(0.90f, 0.45f, 0.38f);
         public Color value2Color = new Color(0.42f, 0.76f, 0.50f);
         public Color value3Color = new Color(0.45f, 0.62f, 0.92f);
@@ -51,9 +49,9 @@ namespace Tower.Unity.View
 
         private readonly List<CellView> _cells = new List<CellView>(Board.CellCount);
         private readonly List<GameObject> _spawned = new List<GameObject>(Board.CellCount);
-        private LineRenderer[] _frames;
         private FaceId? _regionFace;
         private Material _material;
+        private PlacementScoreGlow _scoreSourceGlow;
         private static readonly int ColorId = Shader.PropertyToID("_Color");
 
         public IReadOnlyList<CellView> Cells => _cells;
@@ -77,6 +75,8 @@ namespace Tower.Unity.View
         [ContextMenu("Rebuild")]
         public void Rebuild()
         {
+            _scoreSourceGlow?.Dispose();
+            _scoreSourceGlow = null;
             Clear();
             EnsureMaterial();
 
@@ -94,8 +94,6 @@ namespace Tower.Unity.View
                     }
                 }
             }
-
-            if (!usePlanetArt) CreateRegionFrames();
         }
 
         private void CreateBacking()
@@ -127,72 +125,6 @@ namespace Tower.Unity.View
             renderer.sharedMaterial = mat;
 
             _spawned.Add(backing);
-        }
-
-        /// <summary>当前区域外面套一圈亮框。</summary>
-        private void CreateRegionFrames()
-        {
-            _frames = new LineRenderer[Board.FaceCount];
-
-            for (int face = 0; face < Board.FaceCount; face++)
-            {
-                var go = new GameObject($"Frame_{(FaceId)face}");
-                go.hideFlags = HideFlags.DontSave;
-                go.transform.SetParent(transform, false);
-
-                var line = go.AddComponent<LineRenderer>();
-                // 必须是本地坐标：边框是 Board 的子物体，球转动时它要跟着转
-                line.useWorldSpace = false;
-                line.loop = true;
-                line.widthMultiplier = frameWidth;
-                line.numCapVertices = 2;
-                line.textureMode = LineTextureMode.Stretch;
-                line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                line.receiveShadows = false;
-
-                var mat = new Material(Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default"))
-                {
-                    name = "FrameLine",
-                    hideFlags = HideFlags.DontSave,
-                };
-                mat.color = frameColor;
-                line.sharedMaterial = mat;
-
-                FaceFrame frame = FaceFrames.Get((FaceId)face);
-                // 框线要落在「面与面之间的缝」里：格子在 0.98 处收边，缝中线是 1.0，
-                // 取 0.99 既贴着格子又不压到邻面的格子（之前 +0.05 会压过去）。
-                float h = 1f - faceGap * 0.5f;
-
-                const int perSide = 12;
-                var points = new Vector3[perSide * 4];
-                int idx = 0;
-
-                for (int s = 0; s < 4; s++)
-                {
-                    for (int k = 0; k < perSide; k++)
-                    {
-                        float t = k / (float)perSide;
-                        float u, v;
-                        switch (s)
-                        {
-                            case 0: u = Mathf.Lerp(-h, h, t); v = h; break;
-                            case 1: u = h; v = Mathf.Lerp(h, -h, t); break;
-                            case 2: u = Mathf.Lerp(h, -h, t); v = -h; break;
-                            default: u = -h; v = Mathf.Lerp(-h, h, t); break;
-                        }
-
-                        Vector3 p = ToSphere(frame, u, v);
-                        points[idx++] = p.normalized * (radius + frameLift);
-                    }
-                }
-
-                line.positionCount = points.Length;
-                line.SetPositions(points);
-                line.enabled = false;
-
-                _frames[face] = line;
-                _spawned.Add(go);
-            }
         }
 
         private void EnsureMaterial()
@@ -382,18 +314,10 @@ namespace Tower.Unity.View
             view.SetText(value > 0 ? value.ToString() : string.Empty, textColor);
         }
 
-        /// <summary>把某个区域整片染色并亮框圈起来，帮助玩家看出「本回合是哪 9 格」。</summary>
+        /// <summary>更新白盒的当前回合面色，并清除旧落点预览。</summary>
         public void HighlightRegion(FaceId? face)
         {
             _regionFace = face;
-
-            if (_frames != null)
-            {
-                for (int i = 0; i < _frames.Length; i++)
-                {
-                    if (_frames[i] != null) _frames[i].enabled = face.HasValue && (int)face.Value == i;
-                }
-            }
 
             for (int cell = 0; cell < _cells.Count; cell++)
             {
@@ -424,8 +348,20 @@ namespace Tower.Unity.View
             HighlightRegion(_regionFace);
         }
 
+        public void ShowScoreSources(int target, IReadOnlyList<ScoreContribution> contributions)
+        {
+            if (!scoreSourceMaterial) return;
+            _scoreSourceGlow ??= new PlacementScoreGlow(transform, scoreSourceMaterial, radius);
+            _scoreSourceGlow.Show(target, contributions);
+        }
+
+        public void ClearScoreSources() => _scoreSourceGlow?.Clear();
+
+        private void OnDestroy() => _scoreSourceGlow?.Dispose();
+
         public void ResetAll()
         {
+            ClearScoreSources();
             for (int cell = 0; cell < _cells.Count; cell++)
             {
                 if (_cells[cell] == null) continue;
@@ -446,7 +382,6 @@ namespace Tower.Unity.View
 
             _spawned.Clear();
             _cells.Clear();
-            _frames = null;
         }
     }
 }

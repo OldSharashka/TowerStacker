@@ -1,11 +1,12 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Linq;
 using NUnit.Framework;
 using Tower.Core;
 
 namespace Tower.Tests
 {
-    /// <summary>卡牌系统验收（文档 §13）：抽卡时机、持有与强化、六张卡的效果。</summary>
+    /// <summary>首测卡牌池的抽取、升级和计分测试。</summary>
     public class CardTests
     {
         private BoardTopology _topo;
@@ -78,7 +79,7 @@ namespace Tower.Tests
         }
 
         [Test]
-        public void ChooseCard_KeepsAllCardsAndGroupsDuplicates()
+        public void ChooseCard_KeepsAllCardsAndUpgradesDuplicates()
         {
             TowerRun run = NewRun(true);
             run.Start();
@@ -91,11 +92,13 @@ namespace Tower.Tests
                 expected.TryGetValue(choice.Id, out int held);
                 expected[choice.Id] = held + 1;
 
+                int preview = run.PreviewCardLevel(choice);
                 Assert.IsTrue(run.ChooseCard(0));
                 Assert.IsFalse(run.HasPendingCardChoice);
                 Assert.IsFalse(run.ChooseCard(0));
-                Assert.AreEqual(held + 1, run.CardStackCount(choice.Id));
-                Assert.AreEqual(held + 1, run.State.CardHistory[run.CardChoicesMade - 1].StackCount);
+                Assert.AreEqual(held + 1, run.CardLevel(choice.Id));
+                Assert.AreEqual(preview, run.EffectiveCardLevel(choice.Id));
+                Assert.AreEqual(preview, run.State.CardHistory[run.CardChoicesMade - 1].LevelAfterChoice);
                 PlayUntilChoice(run);
             }
 
@@ -103,8 +106,8 @@ namespace Tower.Tests
             Assert.AreEqual(expected.Count, run.OwnedCards.Count);
             foreach (ICardEffect card in run.OwnedCards)
             {
-                Assert.AreEqual(expected[card.Id], card.StackCount);
-                Assert.AreEqual(CardCatalog.Find(card.Id).Describe(card.StackCount), card.Text);
+                Assert.AreEqual(expected[card.Id], card.Level);
+                Assert.AreEqual(CardCatalog.Find(card.Id).Describe(card.Level), card.Describe(card.Level));
             }
         }
 
@@ -123,7 +126,7 @@ namespace Tower.Tests
 
             Assert.AreEqual(18, run.CardChoicesMade);
             int held = 0;
-            foreach (ICardEffect card in run.OwnedCards) held += card.StackCount;
+            foreach (ICardEffect card in run.OwnedCards) held += card.Level;
             Assert.AreEqual(18, held);
         }
 
@@ -165,18 +168,19 @@ namespace Tower.Tests
         }
 
         [Test]
-        public void DiagSame_AddsOneForSameDiagonal()
+        public void DiagDiff_OnlyBoostsDifferentDiagonalAndUpgrades()
         {
             var state = new RunState();
-            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
-
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            BigInteger without = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, null).Total;
-            BigInteger with = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default,
-                Cards(CardCatalog.DiagSameId)).Total;
+            int different = Board.CellId(FaceId.Front, 0, 0);
+            state.Place(different, 3);
+            state.Place(Board.CellId(FaceId.Front, 2, 2), 2);
+            var cards = Cards(CardCatalog.DiagDiffId);
+            cards[0].Upgrade();
 
-            Assert.AreEqual(new BigInteger(0), without, "对角同数本来不给分");
-            Assert.AreEqual(new BigInteger(1), with);
+            ScoringResult result = Score(state, cell, 2, cards);
+            Assert.AreEqual(new BigInteger(3), result.Total);
+            Assert.AreEqual(different, result.Contributions.Single().SourceCellId);
         }
 
         [Test]
@@ -194,25 +198,6 @@ namespace Tower.Tests
             Assert.AreEqual(new BigInteger(3), with);
         }
 
-        [Test]
-        public void EmptyBonus_OnlyWhenPreviousTurnWasZero()
-        {
-            var state = new RunState();
-            state.History.Add(new TurnRecord { TurnIndex = 0, Score = 0 });
-
-            int cell = Board.CellId(FaceId.Front, 1, 1);
-            ICardEffect[] cards = Cards(CardCatalog.EmptyBonusId);
-
-            BigInteger firstDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 0, ScoringConfig.Default, cards).Total;
-            BigInteger secondDie = ScoringPipeline.Evaluate(_topo, state, cell, 1, 1, ScoringConfig.Default, cards).Total;
-
-            Assert.AreEqual(new BigInteger(6), firstDie, "本回合第一次落子给 +6");
-            Assert.AreEqual(new BigInteger(0), secondDie, "只给第一次落子");
-
-            var noHistory = new RunState();
-            BigInteger none = ScoringPipeline.Evaluate(_topo, noHistory, cell, 1, 0, ScoringConfig.Default, cards).Total;
-            Assert.AreEqual(new BigInteger(0), none, "第一回合没有上一回合");
-        }
 
         [Test]
         public void FirstPlus_OnlyFirstDieWithR1Hit()
@@ -230,107 +215,302 @@ namespace Tower.Tests
             Assert.AreEqual(new BigInteger(2), second, "第二颗不触发");
         }
 
-        [Test]
-        public void Combo_TriggersAfterTwoConsecutiveR1Hits()
+        [TestCase(1)]
+        [TestCase(2)]
+        public void Combo_CountsEdgeAndDiagonalHitsIndependently(int level)
         {
             var state = new RunState();
-            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
-
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            ICardEffect combo = CardCatalog.Create(CardCatalog.ComboId);
-            var cards = new[] { combo };
-            var context = new PlacementContext(_topo, state, cell, 2, 0);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 1, 0), 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            state.Place(Board.CellId(FaceId.Front, 0, 2), 3);
+            state.Place(Board.CellId(FaceId.Front, 2, 2), 2);
+            state.Place(Board.CellId(FaceId.Front, 2, 0), 1);
+            var cards = Cards(CardCatalog.MixedBlockId, CardCatalog.ComboId);
+            if (level == 2) cards[1].Upgrade();
 
-            // 第一次、第二次命中 R1：只累计连击，没有加成
-            for (int i = 0; i < 2; i++)
-            {
-                ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-                Assert.AreEqual(new BigInteger(2), result.Total);
-                combo.OnPlacementScored(context, result);
-            }
-
-            // 第三次命中：+2
-            ScoringResult third = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-            Assert.AreEqual(new BigInteger(4), third.Total, "连续 2 次后，下一次 R1 +2");
-            combo.OnPlacementScored(context, third);
-
-            // 触发后重置
-            ScoringResult fourth = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-            Assert.AreEqual(new BigInteger(2), fourth.Total);
+            ScoringResult result = Score(state, cell, 1, cards);
+            CollectionAssert.AreEqual(new[] { 2, 2 + level }, result.Contributions
+                .Where(hit => hit.RuleId == Scorer.RuleOrthoSame).Select(hit => (int)hit.Amount));
+            CollectionAssert.AreEqual(new[] { 1, 1 + level, 1 + 2 * level }, result.Contributions
+                .Where(hit => hit.RuleId == Scorer.RuleDiagDiff).Select(hit => (int)hit.Amount));
+            Assert.AreEqual(new BigInteger(7 + 4 * level + 3), result.Total);
+            Assert.AreEqual(result.Total, Score(state, cell, 1, cards).Total, "预览不改变命中计数");
         }
 
-        [Test]
-        public void TwoDiagSame_StackWithBaseRules()
-        {
-            // 复现截图里的局面：2 张「斜同数 +1」+ 1 张「第三颗 ×2」，
-            // 放的是第 2 颗骰子（×2 不生效）。
-            var state = new RunState();
-            int cell = Board.CellId(FaceId.Front, 1, 1);
-            state.Place(Board.CellId(FaceId.Front, 0, 1), 3);   // 正交同数 +2
-            state.Place(Board.CellId(FaceId.Front, 0, 0), 3);   // 对角同数：每张卡 +1
-            state.Place(Board.CellId(FaceId.Front, 2, 2), 1);   // 对角异数 +1
-
-            ICardEffect[] cards = Cards(CardCatalog.DiagSameId, CardCatalog.ThirdDoubleId);
-            cards[0].AddStack();
-
-            ScoringResult result = ScoringPipeline.Evaluate(
-                _topo, state, cell, 3, 1, ScoringConfig.Default, cards);
-
-            Assert.AreEqual(new BigInteger(5), result.Total, "2 + 2×1 + 1 = 5");
-        }
 
         [TestCase(CardCatalog.EdgePlusId, 3, 11)]
-        [TestCase(CardCatalog.EmptyBonusId, 18, 56)]
         [TestCase(CardCatalog.FirstPlusId, 6, 20)]
-        public void AdditiveEffects_UseAllOwnedCopies(string id, int threeCopiesBonus, int nineCopyTotal)
+        public void AdditiveEffects_UseCardLevel(string id, int threeCopiesBonus, int levelNineTotal)
         {
             var state = new RunState();
             int cell = Board.CellId(FaceId.Front, 1, 1);
             state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
-            state.History.Add(new TurnRecord { Score = 0 });
             var cards = Cards(id);
 
-            for (int count = 1; count < 3; count++) cards[0].AddStack();
+            for (int count = 1; count < 3; count++) cards[0].Upgrade();
             Assert.AreEqual(new BigInteger(2 + threeCopiesBonus),
                 ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total);
 
-            for (int count = 3; count < 9; count++) cards[0].AddStack();
-            Assert.AreEqual(new BigInteger(nineCopyTotal),
+            for (int count = 3; count < 9; count++) cards[0].Upgrade();
+            Assert.AreEqual(new BigInteger(levelNineTotal),
                 ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards).Total);
         }
 
         [Test]
-        public void ThirdDouble_MultipliesAllContributionsWithoutTruncation()
+        public void ThirdDouble_IncreasesLinearlyAndMultipliesAdditiveBonuses()
         {
             var state = new RunState();
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
-            var cards = Cards(CardCatalog.ThirdDoubleId, CardCatalog.EdgePlusId);
-            for (int count = 1; count < 40; count++) cards[0].AddStack();
-            cards[1].AddStack();
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 1, 0), 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            var cards = Cards(CardCatalog.ThirdDoubleId, CardCatalog.EdgePlusId,
+                CardCatalog.ComboId, CardCatalog.MixedBlockId);
+            cards[0].Upgrade();
+            cards[1].Upgrade();
 
-            ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 2, ScoringConfig.Default, cards);
-            Assert.AreEqual(BigInteger.One << 42, result.Total);
-            Assert.AreEqual(result.Total, result.Contributions[0].Amount);
-            StringAssert.Contains("×1099511627776", cards[0].Text);
+            Assert.AreEqual(new BigInteger(13), Score(state, cell, 1, cards).Total);
+            Assert.AreEqual(new BigInteger(39), Score(state, cell, 1, cards, 2).Total);
+            cards[0].Upgrade();
+            Assert.AreEqual(new BigInteger(52), Score(state, cell, 1, cards, 2).Total);
+            StringAssert.Contains("×4", cards[0].Describe(cards[0].Level));
         }
 
         [Test]
-        public void Combo_UpgradeKeepsStreakAndIncreasesBonus()
+        public void MixedBlock_RequiresBothBasicHitTypesAndPaysOnce()
         {
             var state = new RunState();
             int cell = Board.CellId(FaceId.Front, 1, 1);
-            state.Place(Board.CellId(FaceId.Front, 0, 1), 2);
-            var cards = Cards(CardCatalog.ComboId);
-            var context = new PlacementContext(_topo, state, cell, 2, 0);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 1, 0), 1);
+            var cards = Cards(CardCatalog.MixedBlockId);
+            cards[0].Upgrade();
+            Assert.AreEqual(new BigInteger(4), Score(state, cell, 1, cards).Total);
 
-            ScoringResult baseScore = Scorer.Evaluate(_topo, state, cell, 2, ScoringConfig.Default);
-            cards[0].OnPlacementScored(context, baseScore);
-            cards[0].OnPlacementScored(context, baseScore);
-            cards[0].AddStack();
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            state.Place(Board.CellId(FaceId.Front, 2, 2), 2);
+            AssertBonus(Score(state, cell, 1, cards), CardCatalog.MixedBlockId, cell, 6, 12);
+        }
 
-            ScoringResult result = ScoringPipeline.Evaluate(_topo, state, cell, 2, 0, ScoringConfig.Default, cards);
-            Assert.AreEqual(new BigInteger(6), result.Total);
+        [Test]
+        public void CrossFaceTrade_RequiresScoringCrossFaceNeighborAndPaysOnce()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 0, 1);
+            int ownEdge = _topo.Neighbors(cell).First(n => !n.IsDiagonal && Board.FaceOf(n.CellId) == FaceId.Front).CellId;
+            int crossEdge = _topo.Neighbors(cell).First(n => !n.IsDiagonal && Board.FaceOf(n.CellId) != FaceId.Front).CellId;
+            int crossDiagonal = _topo.Neighbors(cell).First(n => n.IsDiagonal && Board.FaceOf(n.CellId) != FaceId.Front).CellId;
+            var cards = Cards(CardCatalog.CrossFaceTradeId);
+            cards[0].Upgrade();
+
+            state.Place(ownEdge, 1);
+            state.Place(crossEdge, 2);
+            Assert.AreEqual(new BigInteger(2), Score(state, cell, 1, cards).Total);
+
+            state.Place(crossDiagonal, 2);
+            AssertBonus(Score(state, cell, 1, cards), CardCatalog.CrossFaceTradeId, cell, 6, 9);
+            AssertBonus(Score(state, cell, 2, cards), CardCatalog.CrossFaceTradeId, cell, 6, 8);
+        }
+
+        [Test]
+        public void Relay_UsesActualFirstPlacementInPreviewAndScoring()
+        {
+            TowerRun run = Enumerable.Range(1, 64).Select(seed =>
+            {
+                TowerRun attempt = NewRun(true, (ulong)seed);
+                attempt.Start();
+                return attempt;
+            }).First(candidate => candidate.OfferedCards.Any(c => c.Id == CardCatalog.RelayId));
+            int choice = run.OfferedCards.ToList().FindIndex(c => c.Id == CardCatalog.RelayId);
+            Assert.IsTrue(run.ChooseCard(choice));
+            run.OwnedCards.Single().Upgrade();
+
+            FaceId face = run.CurrentFace;
+            int first = Board.CellId(face, 1, 1);
+            run.ForceDie(0, 1);
+            run.ForceDie(1, 2);
+            run.ForceDie(2, 3);
+            Assert.AreEqual(BigInteger.Zero, run.Place(first).Score);
+            int second = Board.CellId(face, 1, 2);
+            Assert.AreEqual(BigInteger.One, run.PreviewPlacement(Board.CellId(face, 0, 0)).Total);
+            ScoringResult relayPreview = run.PreviewPlacement(second, includeCardActivations: true);
+            AssertBonus(relayPreview, CardCatalog.RelayId, second, 6, 6);
+            Assert.AreEqual(first, relayPreview.Contributions.Single().SupportCellId);
+            CollectionAssert.AreEqual(new[] { CardCatalog.RelayId }, relayPreview.TriggeredCardIds);
+            PlacementResult placed = run.Place(second);
+            Assert.AreEqual(new BigInteger(6), placed.Score);
+            CollectionAssert.IsEmpty(run.PreviewPlacement(Board.CellId(face, 0, 1)).Contributions
+                .Where(hit => hit.RuleId == "C." + CardCatalog.RelayId));
+            run.Place(Board.CellId(face, 0, 1));
+            Assert.AreEqual(0, run.PlacedThisTurn);
+            int nextCell = run.EmptyCellsOnCurrentFace()[0];
+            CollectionAssert.IsEmpty(run.EvaluatePlacement(nextCell, 2, 1).Contributions
+                .Where(hit => hit.RuleId == "C." + CardCatalog.RelayId));
+        }
+
+        [Test]
+        public void ThreeColor_RequiresTwoDistinctOtherTypesOnDiagonals()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            state.Place(Board.CellId(FaceId.Front, 0, 2), 2);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 3);
+            var cards = Cards(CardCatalog.ThreeColorId);
+            cards[0].Upgrade();
+            Assert.AreEqual(new BigInteger(2), Score(state, cell, 1, cards).Total);
+
+            state.Place(Board.CellId(FaceId.Front, 2, 2), 3);
+            AssertBonus(Score(state, cell, 1, cards), CardCatalog.ThreeColorId, cell, 8, 11);
+        }
+
+        [Test]
+        public void CardCatalog_ContainsElevenCards()
+        {
+            Assert.AreEqual(11, CardCatalog.All.Count);
+            foreach (CardDefinition definition in CardCatalog.All)
+                Assert.AreEqual(definition.Id, CardCatalog.Create(definition.Id).Id);
+            Assert.IsNull(CardCatalog.Find("empty_bonus"));
+            Assert.IsNull(CardCatalog.Find("diag_same"));
+        }
+
+        [Test]
+        public void Echo_RepeatsEachTriggeredCardOnFirstPlacementOnly()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            var cards = Cards(CardCatalog.EchoId, CardCatalog.ThirdDoubleId, CardCatalog.RelayId,
+                CardCatalog.EdgePlusId, CardCatalog.FirstPlusId, CardCatalog.MixedBlockId);
+
+            ScoringResult first = Score(state, cell, 1, cards);
+            Assert.AreEqual(new BigInteger(15), first.Total, "3 基础 + 2 × (1 边同数 + 2 首栋 + 3 混合)");
+            Assert.AreEqual(2, first.Contributions.Count(hit => hit.RuleId == "C." + CardCatalog.FirstPlusId));
+            Assert.AreEqual(2, first.Contributions.Count(hit => hit.RuleId == "C." + CardCatalog.MixedBlockId));
+            Assert.AreEqual(first.Total, Score(state, cell, 1, cards).Total);
+            Assert.AreEqual(new BigInteger(7), Score(state, cell, 1, cards, 1).Total);
+            Assert.AreEqual(new BigInteger(14), Score(state, cell, 1, cards, 2).Total);
+        }
+
+        [Test]
+        public void Reinforcement_AppliesToBothScoringPassesAndDoesNotUpgradeEchoEffect()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            var cards = Cards(CardCatalog.ThirdDoubleId, CardCatalog.EchoId, CardCatalog.EdgePlusId,
+                CardCatalog.ReinforcementId, CardCatalog.MixedBlockId);
+
+            Assert.AreEqual(new BigInteger(19), Score(state, cell, 1, cards).Total, "3 + 2 × (2 + 6)");
+            Assert.AreEqual(new BigInteger(33), Score(state, cell, 1, cards, 2).Total, "(3 + 2 + 6) × 3");
+            Assert.AreEqual(new BigInteger(19), Score(state, cell, 1, cards.Reverse().ToArray()).Total);
+        }
+
+        [Test]
+        public void Reinforcement_BoostsOwnedCardsAndFutureSelectionsWithoutChangingBaseLevels()
+        {
+            var choices = new[] { CardCatalog.EdgePlusId, CardCatalog.ReinforcementId, CardCatalog.DiagDiffId };
+            TowerRun run = RunWithChoices(choices);
+            Assert.AreEqual(1, run.CardLevel(CardCatalog.EdgePlusId));
+            Assert.AreEqual(2, run.EffectiveCardLevel(CardCatalog.EdgePlusId));
+            Assert.AreEqual(1, run.EffectiveCardLevel(CardCatalog.ReinforcementId));
+            Assert.AreEqual(2, run.PreviewCardLevel(CardCatalog.DiagDiff));
+            Assert.AreEqual(3, run.PreviewCardLevel(CardCatalog.EdgePlus));
+
+            int index = run.OfferedCards.ToList().FindIndex(card => card.Id == CardCatalog.DiagDiffId);
+            Assert.IsTrue(run.ChooseCard(index));
+            Assert.AreEqual(1, run.CardLevel(CardCatalog.DiagDiffId));
+            Assert.AreEqual(2, run.EffectiveCardLevel(CardCatalog.DiagDiffId));
+            Assert.AreEqual(2, run.State.CardHistory.Last().LevelAfterChoice);
+            Assert.IsFalse(run.State.CardHistory.Last().WasUpgrade);
+        }
+
+        [TestCase(CardCatalog.EchoId)]
+        [TestCase(CardCatalog.ReinforcementId)]
+        public void UniqueCards_DisappearFromAllLaterOffers(string id)
+        {
+            TowerRun run = RunWithChoices(new[] { id });
+            int index = run.OfferedCards.ToList().FindIndex(card => card.Id == id);
+            Assert.IsTrue(run.ChooseCard(index));
+            Assert.IsFalse(CardCatalog.Find(id).CanUpgrade);
+            run.OwnedCards.Single().Upgrade();
+            Assert.AreEqual(1, run.CardLevel(id));
+
+            while (!run.IsFinished)
+            {
+                PlayUntilChoice(run);
+                if (run.IsFinished) break;
+                Assert.AreEqual(3, run.OfferedCards.Count);
+                Assert.IsFalse(run.OfferedCards.Any(card => card.Id == id));
+                Assert.IsTrue(run.ChooseCard(0));
+            }
+
+            Assert.AreEqual(6, run.CardChoicesMade);
+        }
+
+        // Return a run immediately before its final requested pick.
+        private TowerRun RunWithChoices(IReadOnlyList<string> ids)
+        {
+            for (ulong seed = 1; seed <= 512; seed++)
+            {
+                TowerRun candidate = NewRun(true, seed);
+                candidate.Start();
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    int index = candidate.OfferedCards.ToList().FindIndex(card => card.Id == ids[i]);
+                    if (index < 0) break;
+                    if (i == ids.Count - 1) return candidate;
+                    candidate.ChooseCard(index);
+                    PlayUntilChoice(candidate);
+                }
+            }
+
+            Assert.Fail("No seed offered the required cards.");
+            return null;
+        }
+
+        [Test]
+        public void DragPreview_RecordsCardsThatIncreaseScoreIncludingEchoAndReinforcement()
+        {
+            var state = new RunState();
+            int cell = Board.CellId(FaceId.Front, 1, 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 1), 1);
+            state.Place(Board.CellId(FaceId.Front, 0, 0), 2);
+            var cards = Cards(CardCatalog.EdgePlusId, CardCatalog.MixedBlockId, CardCatalog.EchoId,
+                CardCatalog.ReinforcementId, CardCatalog.ThirdDoubleId, CardCatalog.ThreeColorId, CardCatalog.ComboId);
+
+            ScoringResult first = ScoringPipeline.Evaluate(_topo, state, cell, 1, 0, ScoringConfig.Default,
+                cards, includeCardActivations: true);
+            CollectionAssert.AreEquivalent(new[] { CardCatalog.EdgePlusId, CardCatalog.MixedBlockId,
+                CardCatalog.EchoId, CardCatalog.ReinforcementId }, first.TriggeredCardIds);
+            Assert.AreEqual(Score(state, cell, 1, cards).Total, first.Total);
+
+            ScoringResult third = ScoringPipeline.Evaluate(_topo, state, cell, 1, 2, ScoringConfig.Default,
+                cards, includeCardActivations: true);
+            CollectionAssert.AreEquivalent(new[] { CardCatalog.EdgePlusId, CardCatalog.MixedBlockId,
+                CardCatalog.ThirdDoubleId, CardCatalog.ReinforcementId }, third.TriggeredCardIds);
+            Assert.AreEqual(Score(state, cell, 1, cards, 2).Total, third.Total);
+
+            ScoringResult empty = ScoringPipeline.Evaluate(_topo, new RunState(), cell, 1, 0,
+                ScoringConfig.Default, cards, includeCardActivations: true);
+            Assert.IsEmpty(empty.TriggeredCardIds);
+        }
+
+        private ScoringResult Score(RunState state, int cell, int type, ICardEffect[] cards, int dieIndex = 0)
+        {
+            return ScoringPipeline.Evaluate(_topo, state, cell, type, dieIndex, ScoringConfig.Default, cards);
+        }
+
+        private static void AssertBonus(ScoringResult result, string cardId, int cell, int bonus, int total)
+        {
+            ScoreContribution cardHit = result.Contributions.Single(hit => hit.RuleId == "C." + cardId);
+            Assert.AreEqual(new BigInteger(bonus), cardHit.Amount);
+            Assert.AreEqual(cell, cardHit.SourceCellId);
+            Assert.AreEqual(new BigInteger(total), result.Total);
         }
 
         [Test]
@@ -349,7 +529,6 @@ namespace Tower.Tests
 
                 foreach (int cell in cells)
                 {
-                    int value = run.Dice[run.PlacedThisTurn];
                     BigInteger total = run.PreviewPlacement(cell).Total;
                     if (total > preview)
                     {

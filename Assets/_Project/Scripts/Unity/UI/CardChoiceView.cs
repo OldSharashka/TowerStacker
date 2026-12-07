@@ -10,6 +10,8 @@ namespace Tower.Unity.View
         private Text _title;
         private readonly RuleCardView[] _cards = new RuleCardView[3];
 
+        private readonly Text[] _resultLevels = new Text[3];
+
         public event Action<int> CardPicked;
         public bool IsVisible => gameObject.activeSelf;
 
@@ -42,8 +44,15 @@ namespace Tower.Unity.View
             for (int i = 0; i < _cards.Length; i++)
             {
                 RuleCardView card = RuleCardView.Create(panel, $"Card{i}", center,
-                    new Vector2((i - 1) * 235f, 30f), 250f);
+                    new Vector2((i - 1) * 235f, 30f), 250f, detailOffset: 53f);
                 _cards[i] = card;
+
+                Vector2 bottomCenter = new Vector2(.5f, 0f);
+                Vector2 labelSize = new Vector2(160f, 24f);
+                RectTransform levelSlot = UiFactory.CreateRect(card.transform, "Result Level", bottomCenter,
+                    bottomCenter, new Vector2(.5f, 1f), new Vector2(0f, -17f), labelSize);
+                _resultLevels[i] = RuleCardView.Label(levelSlot, "Label", 18, RuleCardView.Gold,
+                    TextAnchor.MiddleCenter, Vector2.zero, labelSize);
 
                 int index = i;
                 var button = card.gameObject.AddComponent<Button>();
@@ -62,9 +71,11 @@ namespace Tower.Unity.View
                 if (i >= run.OfferedCards.Count) continue;
 
                 CardDefinition card = run.OfferedCards[i];
-                int held = run.CardStackCount(card.Id);
-                string detailTitle = held == 0 ? "卡牌效果" : $"叠加后 · {held} → {held + 1} 张";
-                view.Bind(card.Name, card.Kind, detailTitle, card.Describe(held + 1));
+                int currentLevel = run.EffectiveCardLevel(card.Id);
+                int resultLevel = run.PreviewCardLevel(card);
+                _resultLevels[i].text = $"选后等级 {resultLevel}";
+                string detailTitle = currentLevel == 0 ? $"等级 {resultLevel}" : $"等级 {currentLevel} → {resultLevel}";
+                view.Bind(card.Name, card.Kind, detailTitle, card.Describe(resultLevel));
             }
 
             gameObject.SetActive(true);

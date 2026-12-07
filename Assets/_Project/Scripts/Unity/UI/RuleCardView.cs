@@ -21,20 +21,22 @@ namespace Tower.Unity.View
         private Text _detailTitle;
         private Text _detailBody;
         private Image _frame;
+        private Image _triggerGlow;
         private Image _detailAccent;
         private readonly Image[] _ornaments = new Image[2];
         private bool _hovered;
         private float _hoverAmount;
+        private float _triggerScale;
 
         public static RuleCardView Create(Transform parent, string name, Vector2 anchor,
-            Vector2 position, float height)
+            Vector2 position, float height, float detailOffset = 19f)
         {
             float width = height * CardAspect;
             var size = new Vector2(width, height);
             RectTransform root = UiFactory.CreateRect(parent, name, anchor, anchor, Center, position, size);
             var card = root.gameObject.AddComponent<RuleCardView>();
             UiFactory.CreateImage(root, "Hit Area", Color.clear, true);
-            card.Build(root, size);
+            card.Build(root, size, detailOffset);
             return card;
         }
 
@@ -49,12 +51,16 @@ namespace Tower.Unity.View
             _detailAccent.color = accent;
         }
 
-        private void Build(RectTransform root, Vector2 size)
+        private void Build(RectTransform root, Vector2 size, float detailOffset)
         {
             _face = UiFactory.CreateRect(root, "Face", Center, Center, Center, Vector2.zero, size);
             RectTransform shadow = UiFactory.CreateRect(_face, "Shadow", Center, Center, Center,
                 new Vector2(0f, -5f), size);
             Rounded(shadow, "Shadow Fill", new Color32(6, 11, 24, 145));
+            _triggerGlow = Rounded(_face, "Triggered Glow", Color.clear);
+            _triggerGlow.rectTransform.offsetMin = -Vector2.one * 4f;
+            _triggerGlow.rectTransform.offsetMax = Vector2.one * 4f;
+            _triggerGlow.enabled = false;
             _frame = Rounded(_face, "Edge", Gold);
             Image paper = Rounded(_face, "Paper", Paper);
             paper.rectTransform.offsetMin = new Vector2(2f, 3f);
@@ -80,7 +86,7 @@ namespace Tower.Unity.View
             const float detailWidth = 322f;
             const float detailHeight = 106f;
             _details = UiFactory.CreateRect(root, "Details", Center, Center, new Vector2(.5f, 1f),
-                new Vector2(0f, -size.y * .5f - 19f), new Vector2(detailWidth, detailHeight));
+                new Vector2(0f, -size.y * .5f - detailOffset), new Vector2(detailWidth, detailHeight));
             Rounded(_details, "Border", Gold);
             Image panel = Rounded(_details, "Panel", Night);
             panel.rectTransform.offsetMin = Vector2.one;
@@ -100,6 +106,14 @@ namespace Tower.Unity.View
             _details.gameObject.SetActive(false);
         }
 
+        public void SetTriggered(bool highlighted, bool passive)
+        {
+            _triggerGlow.color = passive ? new Color32(166, 215, 255, 200) : new Color32(255, 214, 124, 255);
+            _triggerGlow.enabled = highlighted;
+            _triggerScale = highlighted ? (passive ? .09f : .13f) : 0f;
+            UpdateFaceTransform();
+        }
+
         public void OnPointerEnter(PointerEventData eventData)
         {
             _hovered = true;
@@ -116,6 +130,8 @@ namespace Tower.Unity.View
         {
             _hovered = false;
             _hoverAmount = 0f;
+            _triggerScale = 0f;
+            if (_triggerGlow != null) _triggerGlow.enabled = false;
             if (_face != null)
             {
                 _face.localScale = Vector3.one;
@@ -131,9 +147,15 @@ namespace Tower.Unity.View
             float target = _hovered ? 1f : 0f;
             if (_hoverAmount == target) return;
             _hoverAmount = Mathf.MoveTowards(_hoverAmount, target, Time.unscaledDeltaTime * 9f);
+            UpdateFaceTransform();
+        }
+
+        private void UpdateFaceTransform()
+        {
             float eased = Mathf.SmoothStep(0f, 1f, _hoverAmount);
-            _face.localScale = Vector3.one * (1f + .13f * eased);
-            _face.anchoredPosition = new Vector2(0f, 4f * eased);
+            float scale = Mathf.Max(.13f * eased, _triggerScale);
+            _face.localScale = Vector3.one * (1f + scale);
+            _face.anchoredPosition = new Vector2(0f, 4f * scale / .13f);
             _frame.color = Color.Lerp(Gold, new Color32(255, 248, 210, 255), eased);
         }
 
@@ -187,7 +209,7 @@ namespace Tower.Unity.View
             {
                 case CardKind.AddRule: return new Color32(80, 126, 120, 255);
                 case CardKind.Multiply: return new Color32(129, 88, 144, 255);
-                case CardKind.Delayed: return new Color32(174, 104, 70, 255);
+                case CardKind.Support: return new Color32(174, 104, 70, 255);
                 default: return new Color32(78, 112, 157, 255);
             }
         }

@@ -9,10 +9,11 @@ namespace Tower.Unity.View
         private const float Width = 618f;
         private const float Height = 152f;
         private const float CardHeight = 132f;
-        private const float CardPitch = 108f;
+        private const float CardPitch = 120f;
         private const float SidePadding = 8f;
 
         private readonly List<RuleCardView> _cards = new List<RuleCardView>();
+        private IReadOnlyList<ICardEffect> _ownedCards;
         private RectTransform _root;
 
         public static CardBarView Create(Transform canvasRoot)
@@ -34,9 +35,12 @@ namespace Tower.Unity.View
             return isActiveAndEnabled && RectTransformUtility.RectangleContainsScreenPoint(_root, screenPoint);
         }
 
-        public void Refresh(IReadOnlyList<ICardEffect> cards)
+        public void Refresh(TowerRun run)
         {
+            IReadOnlyList<ICardEffect> cards = _ownedCards = run.OwnedCards;
             gameObject.SetActive(cards.Count > 0);
+            float width = Width + CardPitch * Mathf.Max(0, cards.Count - 5);
+            _root.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
             while (_cards.Count < cards.Count)
             {
                 _cards.Add(RuleCardView.Create(_root, $"OwnedCard{_cards.Count}", new Vector2(.5f, 1f),
@@ -51,10 +55,31 @@ namespace Tower.Unity.View
 
                 ICardEffect card = cards[i];
                 var rect = (RectTransform)tile.transform;
-                float availableSpan = Width - rect.rect.width - 2f * SidePadding;
+                float availableSpan = width - rect.rect.width - 2f * SidePadding;
                 float pitch = Mathf.Min(CardPitch, availableSpan / Mathf.Max(1, cards.Count - 1));
                 rect.anchoredPosition = new Vector2((i - (cards.Count - 1) * .5f) * pitch, -Height * .5f);
-                tile.Bind(card.Name, card.Kind, $"已持有 {card.StackCount} 张", card.Text);
+                int level = run.EffectiveCardLevel(card.Id);
+                tile.Bind(card.Name, card.Kind, $"等级 {level}", card.Describe(level));
+            }
+        }
+
+        public void HighlightTriggeredCards(IReadOnlyList<string> cardIds)
+        {
+            for (int i = 0; i < _cards.Count; i++)
+            {
+                string id = i < _ownedCards.Count ? _ownedCards[i].Id : null;
+                bool highlighted = false;
+                if (id != null && cardIds != null)
+                {
+                    foreach (string triggered in cardIds)
+                        if (id == triggered)
+                        {
+                            highlighted = true;
+                            break;
+                        }
+                }
+
+                _cards[i].SetTriggered(highlighted, id == CardCatalog.ReinforcementId);
             }
         }
     }

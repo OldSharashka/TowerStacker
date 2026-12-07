@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 
@@ -28,13 +29,18 @@ namespace Tower.Core
 
         public readonly string RuleId;
         public readonly BigInteger Amount;
+        public readonly int? SupportCellId;
 
-        public ScoreContribution(int sourceCellId, string ruleId, BigInteger amount)
+        public ScoreContribution(int sourceCellId, string ruleId, BigInteger amount, int? supportCellId = null)
         {
             SourceCellId = sourceCellId;
             RuleId = ruleId;
             Amount = amount;
+            SupportCellId = supportCellId;
         }
+
+        public ScoreContribution WithAmount(BigInteger amount) =>
+            new ScoreContribution(SourceCellId, RuleId, amount, SupportCellId);
 
         public override string ToString() => $"{RuleId}+{Amount}@{SourceCellId}";
     }
@@ -43,11 +49,14 @@ namespace Tower.Core
     {
         public readonly BigInteger Total;
         public readonly IReadOnlyList<ScoreContribution> Contributions;
+        public readonly IReadOnlyList<string> TriggeredCardIds;
 
-        public ScoringResult(BigInteger total, IReadOnlyList<ScoreContribution> contributions)
+        public ScoringResult(BigInteger total, IReadOnlyList<ScoreContribution> contributions,
+            IReadOnlyList<string> triggeredCardIds = null)
         {
             Total = total;
             Contributions = contributions;
+            TriggeredCardIds = triggeredCardIds ?? Array.Empty<string>();
         }
     }
 

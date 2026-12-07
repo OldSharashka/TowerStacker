@@ -218,14 +218,12 @@ MonoBehaviour:
   radius: 1
   usePlanetArt: 1
   placementHighlightMaterial: {fileID: 2100000, guid: f6f60cd80372142dca44b6ae2c88adb1, type: 2}
+  scoreSourceMaterial: {fileID: 2100000, guid: 64dbf918832ca40a5ba0b7a6cf02db50, type: 2}
   faceGap: 0
   cellGap: 0
   emptyColor: {r: 0.28, g: 0.31, b: 0.36, a: 1}
   regionTint: {r: 0.2, g: 0.24, b: 0.3, a: 1}
   backingColor: {r: 0.1, g: 0.11, b: 0.14, a: 1}
-  frameColor: {r: 1, g: 0.82, b: 0.25, a: 1}
-  frameWidth: 0.012
-  frameLift: 0.015
   value1Color: {r: 0.95, g: 0.42, b: 0.32, a: 1}
   value2Color: {r: 0.35, g: 0.78, b: 0.45, a: 1}
   value3Color: {r: 0.36, g: 0.6, b: 0.95, a: 1}
@@ -366,7 +364,7 @@ Transform:
   m_GameObject: {fileID: 960808817}
   serializedVersion: 2
   m_LocalRotation: {x: 0.12698111, y: -0.20219551, z: 0.026449507, w: 0.9707179}
-  m_LocalPosition: {x: 30.24, y: 20.16, z: -69.44}
+  m_LocalPosition: {x: 33.264, y: 22.176, z: -76.384}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -529,7 +527,7 @@ MonoBehaviour:
   board: {fileID: 756688273}
   buildings: {fileID: 11400000, guid: bd1ba19b0ba014cedb9e929ca339b632, type: 2}
   gridMaterial: {fileID: 2100000, guid: 25c8f535139d0495195c2af22de791c6, type: 2}
-  placementFaceGlowMaterial: {fileID: 2100000, guid: 64dbf918832ca40a5ba0b7a6cf02db50, type: 2}
+  placementFaceGlassMaterial: {fileID: 2100000, guid: 72c8ad80a25f40c5b05ef2772730fd0d, type: 2}
   effects: {fileID: 1797201932}
 --- !u!4 &995649213
 Transform:
@@ -782,8 +780,6 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: f4a602f302e647ab913fe3466ed4914a, type: 3}
   - cue: 7
     clip: {fileID: 8300000, guid: f169facd7eb74356999e91126238ac03, type: 3}
-  - cue: 8
-    clip: {fileID: 8300000, guid: a24792679121473099f88e747d3f26e8, type: 3}
   - cue: 9
     clip: {fileID: 8300000, guid: 6dc65b33c3ac40768c0b0d06d1155659, type: 3}
   - cue: 10

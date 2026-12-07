@@ -3,7 +3,6 @@ using System.Numerics;
 
 namespace Tower.Core
 {
-    /// <summary>卡效果基类：默认什么都不做。</summary>
     internal abstract class CardEffectBase : ICardEffect
     {
         private readonly CardDefinition _definition;
@@ -15,145 +14,166 @@ namespace Tower.Core
 
         public string Id => _definition.Id;
         public string Name => _definition.Name;
-        public string Text => _definition.Describe(StackCount);
-        public int StackCount { get; private set; } = 1;
-        protected BigInteger Amount => _definition.AmountAt(StackCount);
+        public string Describe(int effectiveLevel) => _definition.Describe(effectiveLevel);
+        public int Level { get; private set; } = 1;
+        protected BigInteger AmountAt(int effectiveLevel) => _definition.AmountAt(effectiveLevel);
         public CardKind Kind => _definition.Kind;
 
-        public void AddStack() => StackCount++;
-        public virtual void Modify(PlacementContext ctx, List<ScoreContribution> contributions) { }
-        public virtual void OnPlacementScored(PlacementContext ctx, ScoringResult result) { }
+        public void Upgrade()
+        {
+            if (_definition.CanUpgrade) Level++;
+        }
+
+        public abstract void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel);
+
+        protected void AddBonus(int cellId, List<ScoreContribution> contributions, int effectiveLevel,
+            int? supportCellId = null)
+        {
+            contributions.Add(new ScoreContribution(cellId, "C." + Id, AmountAt(effectiveLevel), supportCellId));
+        }
     }
 
-    /// <summary>第三颗 ×2：DieIndex == 2 时把所有贡献翻倍（乘法，最后执行）。</summary>
+    // Effects that change how the scoring cards are evaluated are handled by ScoringPipeline.
+    internal sealed class SupportCard : CardEffectBase
+    {
+        public SupportCard(CardDefinition definition) : base(definition) { }
+
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel) { }
+    }
+
     internal sealed class ThirdDoubleCard : CardEffectBase
     {
         public ThirdDoubleCard() : base(CardCatalog.ThirdDouble) { }
 
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
         {
             if (ctx.DieIndex != 2) return;
 
-            BigInteger multiplier = Amount;
+            BigInteger multiplier = AmountAt(effectiveLevel);
             for (int i = 0; i < contributions.Count; i++)
             {
                 ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount * multiplier);
+                contributions[i] = c.WithAmount(c.Amount * multiplier);
             }
         }
     }
 
-    /// <summary>斜同数 +1：对角相邻且同数的邻居也计 1 分（新增规则）。</summary>
-    internal sealed class DiagSameCard : CardEffectBase
+    internal sealed class NeighborBonusCard : CardEffectBase
     {
-        public const string RuleId = CardCatalog.DiagSameRule;
+        private readonly string _ruleId;
 
-        public DiagSameCard() : base(CardCatalog.DiagSame) { }
-
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
+        public NeighborBonusCard(CardDefinition definition, string ruleId) : base(definition)
         {
-            foreach (Neighbor neighbor in ctx.Topology.Neighbors(ctx.CellId))
-            {
-                if (!neighbor.IsDiagonal) continue;
-                int value = ctx.Run.ValueAt(neighbor.CellId);
-                if (value == 0 || value != ctx.Value) continue;
-
-                contributions.Add(new ScoreContribution(neighbor.CellId, RuleId, Amount));
-            }
+            _ruleId = ruleId;
         }
-    }
 
-    /// <summary>空手补偿：上一回合 0 分时，本回合第一次落子 +6。</summary>
-    internal sealed class EmptyBonusCard : CardEffectBase
-    {
-        public const string RuleId = CardCatalog.EmptyBonusRule;
-
-        public EmptyBonusCard() : base(CardCatalog.EmptyBonus) { }
-
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
         {
-            if (ctx.DieIndex != 0) return;
-
-            List<TurnRecord> history = ctx.Run.History;
-            if (history.Count == 0) return;                       // 第一回合没有"上一回合"
-            if (history[history.Count - 1].Score != 0) return;
-
-            contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Amount));
-        }
-    }
-
-    /// <summary>边同数 +1：R1 的每个贡献 +1。</summary>
-    internal sealed class EdgePlusCard : CardEffectBase
-    {
-        public EdgePlusCard() : base(CardCatalog.EdgePlus) { }
-
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
-        {
+            BigInteger bonus = AmountAt(effectiveLevel);
             for (int i = 0; i < contributions.Count; i++)
             {
-                if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
-                ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + Amount);
+                ScoreContribution hit = contributions[i];
+                if (hit.RuleId == _ruleId)
+                    contributions[i] = hit.WithAmount(hit.Amount + bonus);
             }
         }
     }
 
-    /// <summary>连击：连续 2 次命中 R1 后，下一次 R1 +2（状态只在正式结算时更新）。</summary>
     internal sealed class ComboCard : CardEffectBase
     {
-        private int _streak;
-
         public ComboCard() : base(CardCatalog.Combo) { }
 
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
         {
-            if (_streak < 2) return;
+            int edgeHits = 0;
+            int diagonalHits = 0;
+            BigInteger perHit = AmountAt(effectiveLevel);
 
             for (int i = 0; i < contributions.Count; i++)
             {
-                if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
-                ScoreContribution c = contributions[i];
-                contributions[i] = new ScoreContribution(c.SourceCellId, c.RuleId, c.Amount + Amount);
-                return;
-            }
-        }
+                ScoreContribution hit = contributions[i];
+                int priorHits;
+                if (hit.RuleId == Scorer.RuleOrthoSame) priorHits = edgeHits++;
+                else if (hit.RuleId == Scorer.RuleDiagDiff) priorHits = diagonalHits++;
+                else continue;
 
-        public override void OnPlacementScored(PlacementContext ctx, ScoringResult result)
-        {
-            bool hit = false;
-            for (int i = 0; i < result.Contributions.Count; i++)
-            {
-                if (result.Contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
-                hit = true;
-                break;
+                contributions[i] = hit.WithAmount(hit.Amount + perHit * priorHits);
             }
-
-            if (!hit)
-            {
-                _streak = 0;
-                return;
-            }
-
-            _streak = _streak >= 2 ? 0 : _streak + 1;
         }
     }
 
-    /// <summary>首骰 +2：每回合第 1 颗骰子命中时额外 +2。</summary>
     internal sealed class FirstPlusCard : CardEffectBase
     {
-        public const string RuleId = CardCatalog.FirstPlusRule;
-
         public FirstPlusCard() : base(CardCatalog.FirstPlus) { }
 
-        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions)
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
         {
-            if (ctx.DieIndex != 0) return;
+            if (ctx.DieIndex == 0 && contributions.Exists(hit => hit.RuleId == Scorer.RuleOrthoSame))
+                AddBonus(ctx.CellId, contributions, effectiveLevel);
+        }
+    }
 
-            for (int i = 0; i < contributions.Count; i++)
+    internal sealed class MixedBlockCard : CardEffectBase
+    {
+        public MixedBlockCard() : base(CardCatalog.MixedBlock) { }
+
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
+        {
+            if (contributions.Exists(hit => hit.RuleId == Scorer.RuleOrthoSame) &&
+                contributions.Exists(hit => hit.RuleId == Scorer.RuleDiagDiff))
+                AddBonus(ctx.CellId, contributions, effectiveLevel);
+        }
+    }
+
+    internal sealed class CrossFaceTradeCard : CardEffectBase
+    {
+        public CrossFaceTradeCard() : base(CardCatalog.CrossFaceTrade) { }
+
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
+        {
+            FaceId face = Board.FaceOf(ctx.CellId);
+            foreach (ScoreContribution hit in contributions)
             {
-                if (contributions[i].RuleId != Scorer.RuleOrthoSame) continue;
-                contributions.Add(new ScoreContribution(ctx.CellId, RuleId, Amount));
+                if (hit.RuleId != Scorer.RuleOrthoSame && hit.RuleId != Scorer.RuleDiagDiff) continue;
+                if (Board.FaceOf(hit.SourceCellId) == face) continue;
+
+                AddBonus(ctx.CellId, contributions, effectiveLevel);
                 return;
+            }
+        }
+    }
+
+    internal sealed class RelayCard : CardEffectBase
+    {
+        public RelayCard() : base(CardCatalog.Relay) { }
+
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
+        {
+            if (ctx.DieIndex == 1 && ctx.FirstPlacedCell.HasValue &&
+                ctx.Topology.AreAdjacent(ctx.CellId, ctx.FirstPlacedCell.Value, out bool diagonal) && !diagonal)
+                AddBonus(ctx.CellId, contributions, effectiveLevel, ctx.FirstPlacedCell);
+        }
+    }
+
+    internal sealed class ThreeColorCard : CardEffectBase
+    {
+        public ThreeColorCard() : base(CardCatalog.ThreeColor) { }
+
+        public override void Modify(PlacementContext ctx, List<ScoreContribution> contributions, int effectiveLevel)
+        {
+            int firstOtherType = FaceState.Empty;
+            foreach (ScoreContribution hit in contributions)
+            {
+                if (hit.RuleId != Scorer.RuleDiagDiff) continue;
+
+                int otherType = ctx.Run.ValueAt(hit.SourceCellId);
+                if (firstOtherType == FaceState.Empty)
+                    firstOtherType = otherType;
+                else if (firstOtherType != otherType)
+                {
+                    AddBonus(ctx.CellId, contributions, effectiveLevel);
+                    return;
+                }
             }
         }
     }

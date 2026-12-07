@@ -20,6 +20,22 @@ namespace Tower.Unity.View
         private readonly GameObject[,,,] rendered = new GameObject[Board.FaceCount, Side + 1, Side + 1, 2];
         private readonly Template[] templates = new Template[256];
         private readonly Dictionary<Vector3Int, List<Vector3Int>> seams = new();
+        private static readonly Vector2Int[] ModuleCorners =
+        {
+            Vector2Int.zero, Vector2Int.up, Vector2Int.one, Vector2Int.right
+        };
+
+        private readonly HashSet<int> scoreSources = new HashSet<int>();
+        private readonly HashSet<Vector3Int> scoreModules = new HashSet<Vector3Int>();
+        private readonly List<BuildingScoreOutlineFeature.Target> outlined = new List<BuildingScoreOutlineFeature.Target>();
+        private readonly Mesh[] scoreHalos = new Mesh[Board.CellCount];
+        private readonly List<Mesh> visibleScoreHalos = new List<Mesh>();
+        private readonly int[] outlineOwners = new int[4];
+
+        public IReadOnlyList<BuildingScoreOutlineFeature.Target> ScoreOutlineTargets => outlined;
+        public IReadOnlyList<Mesh> ScoreHalos => visibleScoreHalos;
+        private float maxRoofHeight;
+
         private Mesh seamMesh;
         private GameObject seamObject;
         private readonly List<Vector3> seamVertices = new();
@@ -45,6 +61,7 @@ namespace Tower.Unity.View
 
         public void Place(int cellId, int type)
         {
+            ClearScoreSources();
             int f = (int)Board.FaceOf(cellId);
             int x0 = Board.ColOf(cellId) * GroupSize + 1;
             int z0 = Board.RowOf(cellId) * GroupSize + 1;
@@ -77,6 +94,7 @@ namespace Tower.Unity.View
 
         public void Clear()
         {
+            ClearScoreSources();
             Array.Clear(cells,0,cells.Length);
             Array.Clear(signatures,0,signatures.Length);
             for (int f = 0; f < Board.FaceCount; f++)
@@ -94,6 +112,116 @@ namespace Tower.Unity.View
         {
             Clear();
             if (seamMesh) UnityEngine.Object.Destroy(seamMesh);
+            foreach (Mesh halo in scoreHalos)
+                if (halo) UnityEngine.Object.Destroy(halo);
+        }
+
+        public void ShowScoreSources(int target, IReadOnlyList<ScoreContribution> contributions)
+        {
+            ClearScoreSources();
+            PlacementScoreGlow.CollectSources(target, contributions, scoreSources);
+            scoreModules.Clear();
+            foreach (int cell in scoreSources)
+            {
+                if (!scoreHalos[cell]) scoreHalos[cell] = BuildScoreHalo(cell);
+                visibleScoreHalos.Add(scoreHalos[cell]);
+                int face = (int)Board.FaceOf(cell);
+                int left = Board.ColOf(cell) * GroupSize;
+                int top = Board.RowOf(cell) * GroupSize;
+                // Nearby parts of joined buildings also write their coverage to the mask.
+                for (int x = Mathf.Max(0, left - 1); x <= Mathf.Min(Side, left + GroupSize + 1); x++)
+                for (int z = Mathf.Max(0, top - 1); z <= Mathf.Min(Side, top + GroupSize + 1); z++)
+                    scoreModules.Add(new Vector3Int(face, x, z));
+            }
+
+            foreach (Vector3Int module in scoreModules)
+                ApplyScoreOutline(module.x, module.y, module.z);
+        }
+
+        public void ClearScoreSources()
+        {
+            outlined.Clear();
+            visibleScoreHalos.Clear();
+        }
+
+        private Mesh BuildScoreHalo(int cell)
+        {
+            const int perimeterSegments = 48;
+            const int heightSegments = 5;
+            const int stride = perimeterSegments + 1;
+            const float halfCell = 1f / Board.CellsPerRow;
+            const float baseHeight = 1.015f;
+            float topHeight = maxRoofHeight + .14f;
+            float centerX = (Board.ColOf(cell) - 1) * 2f * halfCell;
+            float centerZ = (Board.RowOf(cell) - 1) * 2f * halfCell;
+            int face = (int)Board.FaceOf(cell);
+            var vertices = new Vector3[stride * (heightSegments + 1)];
+            var uv = new Vector2[vertices.Length];
+            var triangles = new int[perimeterSegments * heightSegments * 6];
+
+            for (int row = 0; row <= heightSegments; row++)
+            for (int column = 0; column <= perimeterSegments; column++)
+            {
+                float rise = row / (float)heightSegments;
+                float around = column / (float)perimeterSegments;
+                float angle = around * 2 * Mathf.PI;
+                var circle = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 square = circle / Mathf.Max(Mathf.Abs(circle.x), Mathf.Abs(circle.y));
+                Vector2 offset = Vector2.Lerp(square, circle, 0.18f) * (halfCell * Mathf.Lerp(.94f, .98f, rise));
+                Vector3 direction = CubePoint(face, centerX + offset.x, centerZ + offset.y).normalized;
+                int index = row * stride + column;
+                vertices[index] = direction * (radius * Mathf.Lerp(baseHeight, topHeight, rise));
+                uv[index] = new Vector2(around, rise);
+
+                if (row == heightSegments || column == perimeterSegments) continue;
+                int triangle = (row * perimeterSegments + column) * 6;
+                triangles[triangle] = index;
+                triangles[triangle + 1] = index + 1;
+                triangles[triangle + 2] = index + stride;
+                triangles[triangle + 3] = index + 1;
+                triangles[triangle + 4] = index + stride + 1;
+                triangles[triangle + 5] = index + stride;
+            }
+
+            return new Mesh { name = "Building Score Halo", vertices = vertices, uv = uv, triangles = triangles };
+        }
+
+        private void ApplyScoreOutline(int face, int x, int z)
+        {
+            for (int i = 0; i < ModuleCorners.Length; i++)
+            {
+                Vector2Int corner = ModuleCorners[i];
+                int fineX = x + corner.x;
+                int fineZ = z + corner.y;
+                outlineOwners[i] = cells[face, fineX, fineZ] > 0
+                    ? Board.CellId((FaceId)face, (Mathf.Clamp(fineZ, 1, Side) - 1) / GroupSize,
+                        (Mathf.Clamp(fineX, 1, Side) - 1) / GroupSize)
+                    : -1;
+            }
+
+            Vector4 selection = Vector4.zero;
+            for (int i = 0; i < outlineOwners.Length; i++)
+            {
+                int owner = outlineOwners[i];
+                if (owner < 0) owner = FindNearestOwner(i);
+                if (scoreSources.Contains(owner)) selection[i] = 1f;
+            }
+
+            for (int story = 0; story < 2; story++)
+            {
+                GameObject module = rendered[face, x, z, story];
+                if (module)
+                    outlined.Add(new BuildingScoreOutlineFeature.Target(module.GetComponent<MeshFilter>(), selection));
+            }
+        }
+
+        // Eaves can extend into an unoccupied quadrant. Use the closest occupied owner for that geometry.
+        private int FindNearestOwner(int corner)
+        {
+            int clockwise = outlineOwners[(corner + 1) % 4];
+            if (clockwise >= 0) return clockwise;
+            int counterclockwise = outlineOwners[(corner + 3) % 4];
+            return counterclockwise >= 0 ? counterclockwise : outlineOwners[(corner + 2) % 4];
         }
 
         private int InteriorType(Vector3Int p) =>
@@ -144,6 +272,7 @@ namespace Tower.Unity.View
                 for (int i = 0; i < points.Length; i++)
                 {
                     Vector3 p = affine.MultiplyVector(points[i]) * .2f + Vector3.one * .5f;
+                    if (pattern >= 16) maxRoofHeight = Mathf.Max(maxRoofHeight, Base + (1f + p.y) * Story);
                     Vector3 n = normalMatrix.MultiplyVector(normals[i]).normalized;
                     var tangent = tangents.Length == points.Length ? tangents[i] : new Vector4(1,0,0,1);
                     Vector3 t = affine.MultiplyVector(tangent).normalized;

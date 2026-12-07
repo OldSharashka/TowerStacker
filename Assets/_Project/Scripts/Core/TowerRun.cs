@@ -185,27 +185,39 @@ namespace Tower.Core
             if (State.TurnIndex % CardChoiceInterval != 0) return;
 
             _offered.Clear();
-            int guard = 0;
-            while (_offered.Count < 3 && guard++ < 60)
+            var eligible = new List<CardDefinition>(CardCatalog.All.Count);
+            foreach (CardDefinition definition in CardCatalog.All)
+                if (definition.CanUpgrade || CardLevel(definition.Id) == 0)
+                    eligible.Add(definition);
+
+            while (_offered.Count < 3 && eligible.Count > 0)
             {
-                CardDefinition definition = CardCatalog.All[_random.NextInt(CardCatalog.All.Count)];
-                bool duplicate = false;
-                for (int i = 0; i < _offered.Count; i++)
-                {
-                    if (_offered[i].Id == definition.Id) { duplicate = true; break; }
-                }
-                if (!duplicate) _offered.Add(definition);
+                int index = _random.NextInt(eligible.Count);
+                _offered.Add(eligible[index]);
+                eligible.RemoveAt(index);
             }
 
             HasPendingCardChoice = _offered.Count > 0;
         }
 
-        public int CardStackCount(string id)
+        public int CardLevel(string id)
         {
-            return _ownedCards.Find(card => card.Id == id)?.StackCount ?? 0;
+            return _ownedCards.Find(card => card.Id == id)?.Level ?? 0;
         }
 
-        /// <summary>收下当前选牌中的一张。已有同名卡时增强其效果并保留触发状态。</summary>
+        public int EffectiveCardLevel(string id)
+        {
+            return CardCatalog.EffectiveLevel(id, CardLevel(id), CardLevel(CardCatalog.ReinforcementId) > 0);
+        }
+
+        public int PreviewCardLevel(CardDefinition definition)
+        {
+            int baseLevel = CardLevel(definition.Id);
+            int selectedLevel = baseLevel == 0 || definition.CanUpgrade ? baseLevel + 1 : baseLevel;
+            return CardCatalog.EffectiveLevel(definition.Id, selectedLevel, CardLevel(CardCatalog.ReinforcementId) > 0);
+        }
+
+        /// <summary>收下当前选牌中的一张。已有同名卡时将其升一级。</summary>
         public bool ChooseCard(int offeredIndex)
         {
             if (!HasPendingCardChoice) return false;
@@ -213,6 +225,8 @@ namespace Tower.Core
 
             CardDefinition definition = _offered[offeredIndex];
             ICardEffect effect = _ownedCards.Find(card => card.Id == definition.Id);
+            bool wasUpgrade = effect != null;
+            if (wasUpgrade && !definition.CanUpgrade) return false;
             if (effect == null)
             {
                 effect = CardCatalog.Create(definition.Id);
@@ -221,7 +235,7 @@ namespace Tower.Core
             }
             else
             {
-                effect.AddStack();
+                effect.Upgrade();
             }
 
             var record = new CardChoiceRecord
@@ -229,7 +243,8 @@ namespace Tower.Core
                 TurnIndex = State.TurnIndex,
                 Offered = new string[_offered.Count],
                 Chosen = definition.Id,
-                StackCount = effect.StackCount,
+                LevelAfterChoice = EffectiveCardLevel(effect.Id),
+                WasUpgrade = wasUpgrade,
             };
             for (int i = 0; i < _offered.Count; i++) record.Offered[i] = _offered[i].Id;
             State.CardHistory.Add(record);
@@ -240,17 +255,21 @@ namespace Tower.Core
         }
 
         /// <summary>按当前持有的卡牌算一次落子的得分；预览与正式结算共用。</summary>
-        public ScoringResult EvaluatePlacement(int cellId, int value, int dieIndex)
+        public ScoringResult EvaluatePlacement(int cellId, int value, int dieIndex, bool includeCardActivations = false)
         {
-            return ScoringPipeline.Evaluate(Topology, State, cellId, value, dieIndex, Scoring, _ownedCards);
+            int? firstPlacedCell = _currentRecord != null && _currentRecord.PlacedCells.Count > 0
+                ? _currentRecord.PlacedCells[0]
+                : (int?)null;
+            return ScoringPipeline.Evaluate(Topology, State, cellId, value, dieIndex, Scoring, _ownedCards,
+                firstPlacedCell, includeCardActivations);
         }
 
         /// <summary>预览：用当前这颗骰子的值算。</summary>
-        public ScoringResult PreviewPlacement(int cellId)
+        public ScoringResult PreviewPlacement(int cellId, bool includeCardActivations = false)
         {
             int index = PlacedThisTurn;
             int value = index < _dice.Length ? _dice[index] : 0;
-            return EvaluatePlacement(cellId, value, index);
+            return EvaluatePlacement(cellId, value, index, includeCardActivations);
         }
 
         /// <summary>
@@ -323,12 +342,6 @@ namespace Tower.Core
 
             PlacedThisTurn++;
             bool turnCompleted = PlacedThisTurn >= _dice.Length;
-
-            var context = new PlacementContext(Topology, State, cellId, value, dieIndex);
-            for (int i = 0; i < _ownedCards.Count; i++)
-            {
-                _ownedCards[i].OnPlacementScored(context, scoring);
-            }
 
             var result = new PlacementResult(
                 cellId, value, scoring.Total, scoring.Contributions, turnCompleted);
