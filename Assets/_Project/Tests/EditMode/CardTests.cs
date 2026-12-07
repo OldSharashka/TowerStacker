@@ -51,11 +51,19 @@ namespace Tower.Tests
         }
 
         [Test]
-        public void CardsEnabled_DrawsThreeDistinctAtTurnStart()
+        public void CardsEnabled_FirstOfferAfterThreeCompletedTurns()
         {
             TowerRun run = NewRun(true);
             run.Start();
 
+            for (int placed = 0; placed < 3 * run.Settings.DicePerTurn; placed++)
+            {
+                Assert.IsFalse(run.HasPendingCardChoice);
+                Assert.IsEmpty(run.OfferedCards);
+                run.Place(run.EmptyCellsOnCurrentFace()[0]);
+            }
+
+            Assert.AreEqual(3, run.State.TurnIndex);
             Assert.IsTrue(run.HasPendingCardChoice);
             Assert.AreEqual(3, run.OfferedCards.Count);
 
@@ -71,6 +79,8 @@ namespace Tower.Tests
             TowerRun b = NewRun(true, 777UL);
             a.Start();
             b.Start();
+            PlayUntilChoice(a);
+            PlayUntilChoice(b);
 
             for (int i = 0; i < 3; i++)
             {
@@ -84,6 +94,7 @@ namespace Tower.Tests
             TowerRun run = NewRun(true);
             run.Start();
             var expected = new Dictionary<string, int>();
+            PlayUntilChoice(run);
 
             while (!run.IsFinished)
             {
@@ -102,7 +113,7 @@ namespace Tower.Tests
                 PlayUntilChoice(run);
             }
 
-            Assert.AreEqual(6, run.CardChoicesMade);
+            Assert.AreEqual(5, run.CardChoicesMade);
             Assert.AreEqual(expected.Count, run.OwnedCards.Count);
             foreach (ICardEffect card in run.OwnedCards)
             {
@@ -117,6 +128,7 @@ namespace Tower.Tests
             var settings = new RunSettings { EnableCards = true, RoundsPerRun = 9, DicePerTurn = 1 };
             var run = new TowerRun(42UL, _topo, ScoringConfig.Default, settings);
             run.Start();
+            PlayUntilChoice(run);
 
             while (!run.IsFinished)
             {
@@ -124,14 +136,14 @@ namespace Tower.Tests
                 PlayUntilChoice(run);
             }
 
-            Assert.AreEqual(18, run.CardChoicesMade);
+            Assert.AreEqual(17, run.CardChoicesMade);
             int held = 0;
             foreach (ICardEffect card in run.OwnedCards) held += card.Level;
-            Assert.AreEqual(18, held);
+            Assert.AreEqual(17, held);
         }
 
         [Test]
-        public void CardsAreDrawnAtTurns_0_3_6_9_12_15()
+        public void CardsAreDrawnAfterEveryThreeCompletedTurns()
         {
             TowerRun run = NewRun(true);
             run.Start();
@@ -139,15 +151,14 @@ namespace Tower.Tests
             PlayUntilChoice(run);
             while (!run.IsFinished)
             {
-                if (run.HasPendingCardChoice) run.ChooseCard(0);
+                Assert.IsTrue(run.ChooseCard(0));
                 PlayUntilChoice(run);
-                if (run.HasPendingCardChoice && run.State.TurnIndex > 15) break;
             }
 
             var turns = new List<int>();
             foreach (CardChoiceRecord record in run.State.CardHistory) turns.Add(record.TurnIndex);
 
-            CollectionAssert.AreEqual(new[] { 0, 3, 6, 9, 12, 15 }, turns);
+            CollectionAssert.AreEqual(new[] { 3, 6, 9, 12, 15 }, turns);
         }
 
         [Test]
@@ -317,12 +328,7 @@ namespace Tower.Tests
         [Test]
         public void Relay_UsesActualFirstPlacementInPreviewAndScoring()
         {
-            TowerRun run = Enumerable.Range(1, 64).Select(seed =>
-            {
-                TowerRun attempt = NewRun(true, (ulong)seed);
-                attempt.Start();
-                return attempt;
-            }).First(candidate => candidate.OfferedCards.Any(c => c.Id == CardCatalog.RelayId));
+            TowerRun run = RunWithChoices(new[] { CardCatalog.RelayId });
             int choice = run.OfferedCards.ToList().FindIndex(c => c.Id == CardCatalog.RelayId);
             Assert.IsTrue(run.ChooseCard(choice));
             run.OwnedCards.Single().Upgrade();
@@ -334,13 +340,16 @@ namespace Tower.Tests
             run.ForceDie(2, 3);
             Assert.AreEqual(BigInteger.Zero, run.Place(first).Score);
             int second = Board.CellId(face, 1, 2);
-            Assert.AreEqual(BigInteger.One, run.PreviewPlacement(Board.CellId(face, 0, 0)).Total);
+            CollectionAssert.IsEmpty(run.PreviewPlacement(Board.CellId(face, 0, 0)).Contributions
+                .Where(hit => hit.RuleId == "C." + CardCatalog.RelayId));
             ScoringResult relayPreview = run.PreviewPlacement(second, includeCardActivations: true);
-            AssertBonus(relayPreview, CardCatalog.RelayId, second, 6, 6);
-            Assert.AreEqual(first, relayPreview.Contributions.Single().SupportCellId);
+            ScoreContribution relayHit = relayPreview.Contributions.Single(hit => hit.RuleId == "C." + CardCatalog.RelayId);
+            Assert.AreEqual(new BigInteger(6), relayHit.Amount);
+            Assert.AreEqual(second, relayHit.SourceCellId);
+            Assert.AreEqual(first, relayHit.SupportCellId);
             CollectionAssert.AreEqual(new[] { CardCatalog.RelayId }, relayPreview.TriggeredCardIds);
             PlacementResult placed = run.Place(second);
-            Assert.AreEqual(new BigInteger(6), placed.Score);
+            Assert.AreEqual(relayPreview.Total, placed.Score);
             CollectionAssert.IsEmpty(run.PreviewPlacement(Board.CellId(face, 0, 1)).Contributions
                 .Where(hit => hit.RuleId == "C." + CardCatalog.RelayId));
             run.Place(Board.CellId(face, 0, 1));
@@ -449,7 +458,7 @@ namespace Tower.Tests
                 Assert.IsTrue(run.ChooseCard(0));
             }
 
-            Assert.AreEqual(6, run.CardChoicesMade);
+            Assert.AreEqual(5, run.CardChoicesMade);
         }
 
         // Return a run immediately before its final requested pick.
@@ -459,6 +468,7 @@ namespace Tower.Tests
             {
                 TowerRun candidate = NewRun(true, seed);
                 candidate.Start();
+                PlayUntilChoice(candidate);
                 for (int i = 0; i < ids.Count; i++)
                 {
                     int index = candidate.OfferedCards.ToList().FindIndex(card => card.Id == ids[i]);
@@ -518,7 +528,8 @@ namespace Tower.Tests
         {
             TowerRun run = NewRun(true);
             run.Start();
-            run.ChooseCard(0);
+            PlayUntilChoice(run);
+            Assert.IsTrue(run.ChooseCard(0));
 
             int guard = 0;
             while (!run.IsFinished && guard++ < 200)

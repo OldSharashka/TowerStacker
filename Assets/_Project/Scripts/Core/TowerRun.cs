@@ -176,12 +176,12 @@ namespace Tower.Core
         }
 
         /// <summary>
-        /// 从第 1 回合开始，每 3 回合抽 3 张不重复的卡。
+        /// 完成 3 个回合后首次选卡，之后每完成 3 个回合抽 3 张不重复的卡。
         /// 抽卡放在 StartTurn 里，随机序列与 UI 操作无关；同 seed 必然同一组。
         /// </summary>
         private void TryDrawCardChoice()
         {
-            if (!Settings.EnableCards) return;
+            if (!Settings.EnableCards || State.TurnIndex == 0) return;
             if (State.TurnIndex % CardChoiceInterval != 0) return;
 
             _offered.Clear();
