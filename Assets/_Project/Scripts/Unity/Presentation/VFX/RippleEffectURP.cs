@@ -41,6 +41,9 @@ public class RippleEffectURP : MonoBehaviour
         public Transform Anchor;
         public Vector3 Position;
         public float Age;
+        public float Strength;
+        public float Speed;
+        public bool SurfaceRings;
         public bool Active;
     }
 
@@ -100,7 +103,8 @@ public class RippleEffectURP : MonoBehaviour
         material.SetTexture("_GradTex", gradTexture);
     }
 
-    public void ActivateRipple(Vector3 worldPosition, Transform anchor = null)
+    public void ActivateRipple(Vector3 worldPosition, Transform anchor = null, float strength = 1f,
+        float speed = 1f, bool surfaceRings = false)
     {
         if (!material) Init();
         if (!material) return;
@@ -109,6 +113,9 @@ public class RippleEffectURP : MonoBehaviour
         {
             Anchor = anchor,
             Position = anchor ? anchor.InverseTransformPoint(worldPosition) : worldPosition,
+            Strength = strength,
+            Speed = speed,
+            SurfaceRings = surfaceRings,
             Active = true
         };
         nextDrop = (nextDrop + 1) % drops.Length;
@@ -150,10 +157,11 @@ public class RippleEffectURP : MonoBehaviour
 
         bool hasActive = false;
         bool hasVisible = false;
+        bool hasSurfaceRings = false;
         for (int i = 0; i < drops.Length; i++)
         {
             ref Drop drop = ref drops[i];
-            drop.Age += delta;
+            drop.Age += delta * drop.Speed;
             drop.Active &= drop.Age < duration;
             hasActive |= drop.Active;
 
@@ -168,8 +176,10 @@ public class RippleEffectURP : MonoBehaviour
                 {
                     float progress = drop.Age / duration;
                     float strength = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.55f, 1f, progress));
-                    value = new Vector4(viewport.x * camera.aspect, viewport.y, drop.Age * playbackSpeed, strength);
+                    value = new Vector4(viewport.x * camera.aspect, viewport.y, drop.Age * playbackSpeed,
+                        strength * drop.Strength);
                     hasVisible = true;
+                    hasSurfaceRings |= drop.SurfaceRings;
                 }
             }
             material.SetVector(DropIds[i], value);
@@ -179,7 +189,8 @@ public class RippleEffectURP : MonoBehaviour
         if (hasVisible)
         {
             material.SetColor("_Reflection", reflectionColor);
-            material.SetVector("_Params1", new Vector4(camera.aspect, 1f, 1f / Mathf.Max(.01f, waveSpeed), 0f));
+            material.SetVector("_Params1",
+                new Vector4(camera.aspect, 1f, 1f / Mathf.Max(.01f, waveSpeed), hasSurfaceRings ? 1f : 0f));
             material.SetVector("_Params2", new Vector4(1f, 1f / camera.aspect, refractionStrength, reflectionStrength));
             material.SetVector("_radius", new Vector4(radius, 0f, 0f, 0f));
         }

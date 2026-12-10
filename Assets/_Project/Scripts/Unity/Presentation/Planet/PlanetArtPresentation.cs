@@ -17,6 +17,7 @@ namespace Tower.Unity.View
         [SerializeField] private PlanetPlacementEffects effects;
         private PlanetBuildingSurface surface;
         private Mesh gridMesh;
+        private MeshRenderer gridRenderer;
         private PlacementFaceGlass placementFaceGlass;
         private Camera scoreOutlineCamera;
         public float WorldScale => transform.lossyScale.x;
@@ -62,8 +63,16 @@ namespace Tower.Unity.View
 
         private void OnDisable() => ClearScoreSources();
 
+        public void ShowTitle(Camera camera)
+        {
+            gridRenderer.enabled = false;
+            HighlightRegion(null);
+            effects.ShowTitle(camera, board.radius);
+        }
+
         public void ResetArt()
         {
+            gridRenderer.enabled = true;
             ClearScoreSources();
             surface?.Clear();
             HighlightRegion(null);
@@ -102,8 +111,9 @@ namespace Tower.Unity.View
         {
             var go = new GameObject("3×3 Surface Grid",typeof(MeshFilter),typeof(MeshRenderer));
             go.transform.SetParent(transform,false);
-            go.GetComponent<MeshRenderer>().sharedMaterial = gridMaterial;
-            go.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+            gridRenderer = go.GetComponent<MeshRenderer>();
+            gridRenderer.sharedMaterial = gridMaterial;
+            gridRenderer.shadowCastingMode = ShadowCastingMode.Off;
             gridMesh = new Mesh {name = "3×3 Surface Grid"};
             go.GetComponent<MeshFilter>().sharedMesh = gridMesh;
             var unique = new HashSet<(Vector3Int,Vector3Int)>();

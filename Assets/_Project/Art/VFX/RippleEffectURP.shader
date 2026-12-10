@@ -78,6 +78,16 @@ Shader "Hidden/Ripple Effect URP"
                               wave(offset + float2(0, stepSize), drop.z) - w) * drop.w;
             }
 
+            float surfaceRings(float2 position, float4 drop)
+            {
+                if (drop.w <= 0) return 0;
+                float distance = length(position - drop.xy);
+                float front = drop.z * 0.16;
+                float leading = 1 - smoothstep(0.002, 0.011, abs(distance - front));
+                float trailing = 1 - smoothstep(0.001, 0.010, abs(distance - front + 0.027));
+                return (leading + trailing * 0.48) * smoothstep(0.08, 0.25, drop.z) * drop.w;
+            }
+
             Varyings vert(Attributes input)
             {
                 Varyings output;
@@ -93,7 +103,13 @@ Shader "Hidden/Ripple Effect URP"
                 float2 duv = dw * _Params2.xy * .2f * _Params2.z;
                 half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + duv);
                 float reflection = saturate(pow(length(dw) * 3, 3)) * _Params2.w;
-                return lerp(color, _Reflection, reflection);
+                color = lerp(color, _Reflection, reflection);
+                if (_Params1.w > 0)
+                {
+                    float rings = surfaceRings(p, _Drop1) + surfaceRings(p, _Drop2) + surfaceRings(p, _Drop3);
+                    color.rgb = lerp(color.rgb, half3(0.52, 0.82, 0.99), saturate(rings * 0.32));
+                }
+                return color;
             }
             ENDHLSL
         }

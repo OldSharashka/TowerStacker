@@ -9,6 +9,7 @@ namespace Tower.Unity.View
         private const int SplashPoolSize = 3;
         private const float SplashScale = .05f;
         private const float BirdScale = .05f;
+        private const float TitleRippleInterval = 2.8f;
 
         [SerializeField] private RippleEffectURP ripple;
         [SerializeField] private GameObject splashPrefab;
@@ -20,6 +21,11 @@ namespace Tower.Unity.View
         private readonly List<GameObject> birds = new();
         private int nextSplash;
         private TowerAudio audio;
+        private GameObject titleBirds;
+        private Camera titleCamera;
+        private float titleRadius;
+        private float titleRippleRemaining;
+        private bool titleRippleOnRight;
 
         private void Awake() => audio = GetComponentInParent<TowerAudio>();
 
@@ -68,22 +74,66 @@ namespace Tower.Unity.View
 
             if (birdPrefab && birdFaces.Add(Board.FaceOf(cellId)))
             {
-                var bird = Instantiate(birdPrefab, transform);
+                var bird = CreateBirds();
                 bird.transform.SetLocalPositionAndRotation(normal * radius * 1.32f, Quaternion.LookRotation(tangent, normal));
-                bird.transform.localScale *= BirdScale;
-                foreach (var particles in bird.GetComponentsInChildren<ParticleSystem>())
-                {
-                    var main = particles.main;
-                    main.scalingMode = ParticleSystemScalingMode.Hierarchy;
-                    main.simulationSpace = ParticleSystemSimulationSpace.Local;
-                }
                 birds.Add(bird);
                 audio?.PlayGame(TowerAudioCue.BirdsTakeoff);
             }
         }
 
+        private GameObject CreateBirds()
+        {
+            var bird = Instantiate(birdPrefab, transform);
+            bird.transform.localScale *= BirdScale;
+            foreach (var particles in bird.GetComponentsInChildren<ParticleSystem>())
+            {
+                var main = particles.main;
+                main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+                main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            }
+            return bird;
+        }
+
+        public void ShowTitle(Camera camera, float radius)
+        {
+            if (!camera) return;
+            titleCamera = camera;
+            titleRadius = radius;
+            titleRippleRemaining = .25f;
+            titleRippleOnRight = false;
+            if (!birdPrefab || titleBirds) return;
+
+            Vector3 right = transform.InverseTransformDirection(camera.transform.right);
+            Vector3 up = transform.InverseTransformDirection(camera.transform.up);
+            Vector3 towardCamera = transform.InverseTransformPoint(camera.transform.position).normalized;
+            Vector3 flight = (right + towardCamera * .85f + up * .2f).normalized;
+            titleBirds = CreateBirds();
+            titleBirds.name = "Title Screen Birds";
+            titleBirds.transform.localScale *= 1.35f;
+            titleBirds.transform.SetLocalPositionAndRotation(
+                (towardCamera * 1.18f - right * .55f + up * .19f) * radius,
+                Quaternion.LookRotation(Vector3.ProjectOnPlane(towardCamera, flight), flight));
+        }
+
         private void Update()
         {
+            if (titleCamera && ripple)
+            {
+                titleRippleRemaining -= Time.deltaTime;
+                if (titleRippleRemaining <= 0f)
+                {
+                    var right = transform.InverseTransformDirection(titleCamera.transform.right);
+                    var up = transform.InverseTransformDirection(titleCamera.transform.up);
+                    var towardCamera = transform.InverseTransformPoint(titleCamera.transform.position).normalized;
+                    var normal = (towardCamera + right * (titleRippleOnRight ? .43f : -.38f) -
+                        up * (titleRippleOnRight ? .18f : .31f)).normalized;
+                    ripple.ActivateRipple(transform.TransformPoint(normal * titleRadius), transform,
+                        strength: .75f, speed: .44f, surfaceRings: true);
+                    titleRippleOnRight = !titleRippleOnRight;
+                    titleRippleRemaining = TitleRippleInterval;
+                }
+            }
+
             foreach (var splash in splashes)
             {
                 if (splash && splash.gameObject.activeSelf && !splash.IsAlive(true))
@@ -93,6 +143,13 @@ namespace Tower.Unity.View
 
         public void ResetEffects()
         {
+            titleCamera = null;
+            if (titleBirds)
+            {
+                titleBirds.SetActive(false);
+                Destroy(titleBirds);
+                titleBirds = null;
+            }
             if (ripple) ripple.ClearRipple();
             nextSplash = 0;
             foreach (var splash in splashes)

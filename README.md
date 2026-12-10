@@ -2,6 +2,8 @@
 
 一款在球形棋盘上放置建筑的单人回合制计分游戏。每回合在高亮面放下三栋建筑，利用同类贴边、异类斜角和规则卡牌得分。铺满星球时达到目标分即可获胜。
 
+协作者可从 [Designer 接手指南](Designer/README.md) 找到现行规则、工程入口和每类改动的验收步骤。
+
 ## 快速开始
 
 1. 用 Unity Hub 打开项目根目录，选择 **Unity 2022.3.62f2c1**。
@@ -65,6 +67,7 @@
 
 ## 美术原型
 
+- **开始界面**隐藏棋盘网格和当前面玻璃。飞鸟在星球前循环飞行，淡青色波纹在左右两个水面落点交替扩散。点击「开始游戏」时清空菜单特效，然后显示棋盘和当前面提示。
 - **球面环境**采用从 Planet 迁移的海面、天空、灯光和后处理。水面有波纹与高光，大气球壳提供青蓝色边缘透光，后处理含 Bloom 和暗角。
 - **建筑类型**使用岩灰、青玉、赤陶三套材质和对应图标。底部托盘与拖拽预览使用建筑图标，落地后用屋顶配色辨认类型。建筑模块包含屋顶、墙面和窗灯等细节。
 - **建筑拼接**在内部用每面 9×9 的美术细网格。一格玩家交互格驱动其中 3×3 个子格，整球仍只有 54 格可放置和计分。系统根据邻居选取和变形模块，并处理贴合的跨面边缘和角部。
@@ -106,7 +109,7 @@
 | [Assets/_Project/Art/VFX](Assets/_Project/Art/VFX) | 波纹 Shader、水花与飞鸟预制体。 |
 | [Assets/_Project/Editor](Assets/_Project/Editor) / [Tests/EditMode](Assets/_Project/Tests/EditMode) | 编辑器工具与规则测试。 |
 | [Assets/_Project/Art/Audio](Assets/_Project/Art/Audio) | Unity 使用的音频。逐条试听见 [音效需求清单](Designer/音效需求清单.md)。 |
-| [Designer](Designer) | [设计文档](Designer/设计文档.md)、[美术文档](Designer/美术文档.md)、[开发文档](Designer/开发文档.md)、[音效清单](Designer/音效需求清单.md)及历史白盒记录。 |
+| [Designer 接手指南](Designer/README.md) | [设计文档](Designer/设计文档.md)、[美术文档](Designer/美术文档.md)、[开发文档](Designer/开发文档.md)、[音效清单](Designer/音效需求清单.md)及历史白盒记录。 |
 | [Packages/MCPForUnity](Packages/MCPForUnity) | 内嵌的 MCP for Unity 编辑器桥接工具，版本 10.3.1-beta.11。 |
 
 ## 第三方资源与许可

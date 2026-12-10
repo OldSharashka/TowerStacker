@@ -171,6 +171,7 @@ namespace Tower.Unity.View
                 {
                     gameUiRoot.gameObject.SetActive(false);
                     _menu.ShowTitle();
+                    if (art != null) art.ShowTitle(Cam);
                     _audio?.ShowTitle();
                     return;
                 }
