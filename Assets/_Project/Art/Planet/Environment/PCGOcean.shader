@@ -1,4 +1,4 @@
-﻿Shader "PCGOcean_With_Outline"
+Shader "PCGOcean_With_Outline"
 {
     Properties
     {
@@ -22,7 +22,11 @@
 		[ToggleTex(_NORMALTEX)][NoScaleOffset]_NormalTex("Nomral Tex",2D)="white"{}
     	_NormalStrength("Normal Strength",Range(0,1))=1
     	
-    	[Header(Flow)]
+        [Header(Surface Current)]
+        _CurrentSpeed("Drift Speed",Range(0,2))=1
+        _CurrentStrength("Current Tint",Range(0,2))=1
+        _FleckStrength("Flecks and Glints",Range(0,2))=1
+        [Header(Flow)]
     	_FlowST1("Flow ST 1",Vector)=(1,1,1,1)
     	_FlowST2("Flow ST 2",Vector)=(1,1,1,1)
     	
@@ -153,7 +157,7 @@
         }
 
         // ------------------------------------------------------------------
-        // [原始] Pass 2: ForwardLit (完全恢复你的原始逻辑)
+        // ForwardLit: depth, surface current and reflections
         // ------------------------------------------------------------------
         Pass
         {
@@ -185,7 +189,7 @@
             TEXTURECUBE(_SkyboxTex); SAMPLER(sampler_SkyboxTex);
 
 			INSTANCING_BUFFER_START
-                // 新增描边属性到此 Buffer 保证一致性 [cite: 7]
+                // Outline properties are shared by both passes.
                 INSTANCING_PROP(float4, _OutlineColor)
                 INSTANCING_PROP(float, _OutlineWidth)
                 
@@ -194,6 +198,9 @@
 				INSTANCING_PROP(float4,_Color)
 				INSTANCING_PROP(float,_Radius)
 				INSTANCING_PROP(float,_NormalStrength)
+                INSTANCING_PROP(float,_CurrentSpeed)
+                INSTANCING_PROP(float,_CurrentStrength)
+                INSTANCING_PROP(float,_FleckStrength)
 				INSTANCING_PROP(float4,_FlowST1)
 				INSTANCING_PROP(float4,_FlowST2)
 				INSTANCING_PROP(float4,_WaveST1)
@@ -237,8 +244,8 @@
 				half3 tangentWS:TEXCOORD3;
 				half3 biTangentWS:TEXCOORD4;
 				float3 viewDirWS:TEXCOORD5;
-            	float3 cameraDirWS:TEXCOORD6;
-            	float2 uv:TEXCOORD7;
+                float3 fields : TEXCOORD6;
+                float3 sphereOS : TEXCOORD7;
 				V2F_FOG(8)
 				UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -250,6 +257,113 @@
 				return normal*sin(flowSin*PI)*amplitude;
 			}
             
+            float WindHash(float3 cell)
+            {
+                float3 q = frac(cell * float3(0.1031, 0.1030, 0.0973));
+                q += dot(q, q.yzx + 33.33);
+                return frac((q.x + q.y) * q.z);
+            }
+
+            float WindNoise(float3 p)
+            {
+                float3 i = floor(p);
+                float3 u = frac(p);
+                u = u * u * (3.0 - 2.0 * u);
+                float4 lo = float4(WindHash(i), WindHash(i + float3(0,1,0)),
+                                   WindHash(i + float3(0,0,1)), WindHash(i + float3(0,1,1)));
+                float4 hi = float4(WindHash(i + float3(1,0,0)), WindHash(i + float3(1,1,0)),
+                                   WindHash(i + float3(1,0,1)), WindHash(i + 1.0));
+                float4 alongX = lerp(lo, hi, u.x);
+                float2 alongY = lerp(alongX.xz, alongX.yw, u.y);
+                return lerp(alongY.x, alongY.y, u.z);
+            }
+
+            // Stable bathymetry and gentle bends in the streamlines, shared across cube faces.
+            // Only the surface tracers travel. The bottom and the board never sample moving UVs.
+            float3 OceanFields(float3 p)
+            {
+                float shelf = WindNoise(p * 2.45 + 7.1);
+                float bend = WindNoise(p.zxy * 3.2 + 13.6);
+                float bays = WindNoise(p.yzx * 5.7 + 18.3);
+                return float3(lerp(shelf, bays, 0.28), bend - 0.5, bays - 0.5);
+            }
+
+            // An integral number of cells around the planet closes the longitude seam.
+            float StreamNoise(float2 uv, float count, float seed)
+            {
+                float2 id = floor(uv);
+                float2 f = frac(uv);
+                f = f * f * (3.0 - 2.0 * f);
+                float2 x = id.x + float2(0, 1);
+                x -= floor(x / count) * count;
+                float a = lerp(WindHash(float3(x.x, id.y, seed)), WindHash(float3(x.y, id.y, seed)), f.x);
+                float b = lerp(WindHash(float3(x.x, id.y + 1, seed)), WindHash(float3(x.y, id.y + 1, seed)), f.x);
+                return lerp(a, b, f.y);
+            }
+
+            // A tapered glint and a few detached flecks share a velocity but fade separately.
+            float DriftFlecks(float2 uv, float aa, float count, float time, float sun)
+            {
+                float2 id = floor(uv);
+                float2 cell = frac(uv) - 0.5;
+                id.x -= floor(id.x / count) * count;
+                float kind = WindHash(float3(id, 5.7));
+                float seed = WindHash(float3(id, 16.1));
+                float age = 0.5 + 0.5 * sin(time * (1.02 + kind * 0.7) + 6.283185 * seed);
+                float visibility = smoothstep(0.66 - 0.22 * sun, 0.905, kind) * smoothstep(0.12, 0.9, age);
+                float2 q = cell - (float2(seed, frac(seed * 8.14)) - 0.5) * float2(0.22, 0.51);
+                float x = q.x / (0.076 + 0.176 * seed);
+                float y = q.y + (0.22 - seed * 0.4) * q.x + 0.024 * sin(x * 3.0 + seed * 5.0);
+                float tip = saturate(1.0 - x * x);
+                float halfWidth = (0.013 + 0.026 * age) * tip * (0.85 + 0.32 * sin(x * 5.0 + seed));
+                float w = clamp(aa * 0.64, 0.002, 0.075);
+                float glint = saturate((halfWidth + w - abs(y)) / (2.0 * w)) * saturate(halfWidth / w * 2.0);
+                float scatter = frac(seed * 13.8);
+                float2 tail = q + float2(0.13 + 0.116 * scatter, (scatter - 0.5) * 0.19);
+                float foam = length(tail * float2(1.7, 1.0));
+                float speck = saturate((0.043 + w - foam) / (2.0 * w));
+                speck += 0.72 * saturate((0.031 + w - length((tail + float2(0.079, 0.039 - scatter * 0.052)) * float2(1.8, 1))) / (2.0 * w));
+                return visibility * (glint * (0.95 + sun) + speck * 0.82 * smoothstep(0.44,0.79,scatter));
+            }
+
+            // x = moving patches, y = crest flecks. Directions live in planet space.
+            #include "Assets/_Project/Art/Planet/Rendering/ShaderLibrary/PlanetCurrent.hlsl"
+
+            float2 SurfaceCurrent(float3 p, float3 fields, float time, float sun)
+            {
+                const float3 axis = CurrentAxis;
+                const float3 along = normalize(cross(axis, float3(0,0,-1)));
+                const float3 zero = cross(along, axis);
+                float2 circle = float2(dot(p,zero), -dot(p,along));
+                float h = dot(axis,p);
+                float radius = length(circle);
+                float lon = atan2(circle.y, circle.x + step(radius,0.001)) / (2.0 * PI);
+                float lat = h + 0.108 * fields.y + 0.035 * fields.z;
+                float awayFromPole = smoothstep(0.19,0.62,radius);
+                float pixel = fwidth(lat);
+                float lane = StreamNoise(float2(lon * 7.0, lat * 3.4 + 4.8), 7.0, 43.1);
+                float u = lon - time * CurrentDrift;
+                float major = StreamNoise(float2(u * 12.0, lat * 8.6), 12.0, 10.7);
+                float minor = StreamNoise(float2((lon - time * CurrentRipple) * 24.0, lat * 23.0), 24.0, 22.5);
+                float field = 0.48 * major + 0.34 * minor + 0.18 * lane;
+                float swath = 0.25 * smoothstep(0.45,0.64,field) + 0.39 * smoothstep(0.548,0.58,field)
+                            + 0.36 * smoothstep(0.643,0.68,field);
+                float2 cells = float2(32, 12);
+                float2 grid = float2(lon - time * CurrentFleck, lat) * cells;
+                float flecks = DriftFlecks(grid, pixel * cells.y, cells.x, time, sun);
+                return float2(swath * smoothstep(0.18, 0.64, lane), flecks * smoothstep(0.22,0.58,lane + 0.18 * major)) * awayFromPole;
+            }
+
+            float3 OceanSlope(float3 p, float4 flowA, float4 flowB)
+            {
+                float2 xy = DecodeNormalMap(SAMPLE_TEXTURE2D_BIAS(_NormalTex, sampler_NormalTex, TransformTex_Flow(p.xy,flowA), 1.15)).xy;
+                float2 zy = DecodeNormalMap(SAMPLE_TEXTURE2D_BIAS(_NormalTex, sampler_NormalTex, TransformTex_Flow(p.zy,flowB), 1.15)).xy;
+                float2 xz = DecodeNormalMap(SAMPLE_TEXTURE2D_BIAS(_NormalTex, sampler_NormalTex, TransformTex_Flow(p.xz,flowA), 1.15)).xy;
+                float3 w = p * p;
+                float3 slope = float3(xy, 0) * w.z + float3(0, zy.yx) * w.x + float3(xz.x, 0, xz.y) * w.y;
+                return slope - p * dot(p, slope);
+            }
+
             half3 SampleCustomSkybox(float3 reflectDirWS)
             {
                 half4 skyboxSample = SAMPLE_TEXTURECUBE_LOD(_SkyboxTex, sampler_SkyboxTex, reflectDirWS, INSTANCE(_SkyboxMip));
@@ -291,8 +405,8 @@
 				o.tangentWS=tangentWS;
                 o.biTangentWS = cross(normalWS, tangentWS) * (v.tangentOS.w < 0 ? -1 : 1);
                 o.viewDirWS = GetWorldSpaceViewDir(o.positionWS);
-                o.cameraDirWS = -o.viewDirWS;
-            	o.uv=v.uv;
+                o.sphereOS = normalize(v.positionOS);
+                o.fields = OceanFields(o.sphereOS);
 				FOG_TRANSFER(o);
                 return o;
             }
@@ -304,9 +418,8 @@
             	half3 srcNormalWS=normalWS;
 				half3 biTangentWS=normalize(i.biTangentWS);
 				half3 tangentWS=normalize(i.tangentWS);
-				half3x3 TBNWS=half3x3(tangentWS,biTangentWS,normalWS);
 				half3 viewDirWS=normalize(i.viewDirWS);
-				half3 cameraDirWS=normalize(i.cameraDirWS);
+                half3 cameraDirWS = -viewDirWS;
             	float3 positionWS=i.positionWS;
 				half3 normalTS=float3(0,0,1);
             	
@@ -317,18 +430,18 @@
 
             	float3 albedo=INSTANCE(_Color).rgb;
                 float2 screenUV = GetNormalizedScreenSpaceUV(i.positionCS);
-            	float2 uv = i.uv;
-            	float2 uv1= TransformTex_Flow(uv,INSTANCE(_FlowST1));
-            	float2 uv2=TransformTex_Flow(uv,INSTANCE(_FlowST2));
-				float normalDelta = 1;
-            	#if _NORMALTEX
-            		float3 normalTS1 = DecodeNormalMap(SAMPLE_TEXTURE2D(_NormalTex,sampler_NormalTex,uv1));
-            		float3 normalTS2 = DecodeNormalMap(SAMPLE_TEXTURE2D(_NormalTex,sampler_NormalTex,uv2));
-            		normalTS = BlendNormal(normalTS1,normalTS2,4);
-            		normalDelta = dot(normalTS,float3(0,0,1));
-            		normalDelta = lerp(1,normalDelta,INSTANCE(_NormalStrength));
-					normalWS = lerp(normalWS,normalize(mul(transpose(TBNWS), normalTS)),INSTANCE(_NormalStrength));
-            	#endif
+                float normalDelta = 1;
+                float3 sphereDir = normalize(i.sphereOS);
+                #if _NORMALTEX
+                    float3 slope = OceanSlope(sphereDir, INSTANCE(_FlowST1), INSTANCE(_FlowST2));
+                    // Rotate the perturbed direction once. Normalizing cancels the sphere's uniform scale.
+                    float3 disturbedWS = TransformObjectToWorldDir(sphereDir + slope);
+                    float3 slopeWS = disturbedWS - srcNormalWS;
+                    normalTS = normalize(float3(dot(slopeWS, tangentWS), dot(slopeWS, biTangentWS), 1));
+                    float strength = INSTANCE(_NormalStrength);
+                    normalWS = normalize(srcNormalWS + slopeWS * strength);
+                    normalDelta = lerp(1, normalTS.z, strength);
+                #endif
 
             	float3 reflectDirWS = normalize(reflect(cameraDirWS,lerp(srcNormalWS,normalWS,INSTANCE(_ReflectionDistort))));
             	float3 lightPositionWS = i.positionWS+float3(normalWS.x,0,normalWS.z)*INSTANCE(_RefractionAmount);
@@ -357,19 +470,26 @@
 					deepSurfaceColor=lerp(deepSurfaceColor,depthCol,depth);
             	#endif
             	
-            	float3 aboveSurfaceColor=albedo*indirectDiffuse+indirectSpecular;
-            	float4 reflectionSample = IndirectSSRSpecular(screenUV,eyeDepthSurface,normalTS,INSTANCE(_ReflectionDistort));
-            	float4 reflectionColor =  INSTANCE(_ReflectionColor);
+                float coastLight = saturate(dot(srcNormalWS,lightDirWS)*0.5+0.5);
+                float facing = saturate(dot(viewDirWS, srcNormalWS));
+                float ndh = saturate(dot(srcNormalWS, normalize(lightDirWS + viewDirWS)));
+                float sun = pow(ndh, INSTANCE(_SpecularAmount) * 1.6);
+                float2 current = SurfaceCurrent(sphereDir, i.fields, _Time.y * INSTANCE(_CurrentSpeed), sun);
+                float shelf = smoothstep(0.32, 0.76, i.fields.x);
+                float3 water = deepSurfaceColor * float3(0.19,0.90,1.30);
+                water *= 0.79 + 0.33 * coastLight;
+                water += float3(0.000,0.062,0.118) * shelf;
+                water += float3(0.001,0.159,0.092) * current.x * INSTANCE(_CurrentStrength) * smoothstep(0.05,0.45,facing);
+                float3 aboveSurfaceColor = albedo * indirectDiffuse + indirectSpecular;
+                float4 reflectionSample = IndirectSSRSpecular(screenUV,eyeDepthSurface,normalTS,INSTANCE(_ReflectionDistort));
+                float4 reflectionColor = INSTANCE(_ReflectionColor);
+                float reflectionAmount = max(step(0.01,reflectionSample.r),(1-light.shadowAttenuation));
+                aboveSurfaceColor = lerp(aboveSurfaceColor, aboveSurfaceColor * reflectionColor.rgb, reflectionAmount * reflectionColor.a);
+                float3 riverCol = lerp(water, aboveSurfaceColor, fresnel * INSTANCE(_Color).a * normalDelta * 0.18);
+                float rippleLight = saturate(0.4 + dot(normalWS - srcNormalWS, lightDirWS) * 9.0);
+                riverCol += lightCol * sun * (0.001 + 0.006 * rippleLight) * INSTANCE(_SpecularStrength);
+                riverCol += float3(0.69, 0.98, 0.91) * current.y * smoothstep(0.12,0.55,facing) * INSTANCE(_FleckStrength);
 
-            	float reflectionAmount = max(step(0.01,reflectionSample.r),(1-light.shadowAttenuation));
-				aboveSurfaceColor = lerp(aboveSurfaceColor,aboveSurfaceColor * reflectionColor.rgb,reflectionAmount*_ReflectionColor.a);
-            	
-            	float specular=pow(max(0,dot(normalWS,normalize(lightDirWS+viewDirWS))),INSTANCE(_SpecularAmount)*40);
-            	specular*=INSTANCE(_SpecularStrength);
-            	aboveSurfaceColor=aboveSurfaceColor+lightCol*specular;
-            	
-            	float3 riverCol=lerp(deepSurfaceColor,aboveSurfaceColor,fresnel*INSTANCE(_Color).a*normalDelta);
-            	
 				#if _FOAM
             		float depthFoam= invlerp(INSTANCE(_FoamRangeEnd),INSTANCE(_FoamRange),eyeDepthOffset+max(normalTS.xy)*INSTANCE(_FoamDistort))*step(0,eyeDepthOffset);
             		float normalFoam = invlerp(INSTANCE(_FoamNormalRangeEnd),INSTANCE(_FoamNormalRange),normalDelta);

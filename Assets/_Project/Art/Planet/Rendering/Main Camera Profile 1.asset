@@ -21,7 +21,7 @@ MonoBehaviour:
     m_Value: {x: 0.5, y: 0.5}
   intensity:
     m_OverrideState: 1
-    m_Value: 0.497
+    m_Value: 0.34
   smoothness:
     m_OverrideState: 1
     m_Value: 0.201
@@ -64,7 +64,7 @@ MonoBehaviour:
     m_Value: 0.9
   intensity:
     m_OverrideState: 1
-    m_Value: 0.62
+    m_Value: 0.39
   scatter:
     m_OverrideState: 1
     m_Value: 0.7

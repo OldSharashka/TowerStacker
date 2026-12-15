@@ -42,8 +42,8 @@ MonoBehaviour:
   - {fileID: 2100000, guid: 03d525bec535f4fc3b98e7278aa3d956, type: 2}
   - {fileID: 2100000, guid: dc9d13306c2934c0684802f6613d8b1e, type: 2}
   TypeIcons:
-  - {fileID: 21300000, guid: 618fad98e6dfb4f32a56a328bce7ee55, type: 3}
-  - {fileID: 21300000, guid: 00d4a498bd4994a6ca6f7b1c1743aaf0, type: 3}
-  - {fileID: 21300000, guid: d3922a21d62ce4ecca6395fcd3e7e200, type: 3}
+  - {fileID: 21300000, guid: 43e92f7fb048414aa9428673be02e356, type: 3}
+  - {fileID: 21300000, guid: ad4c3842cf28405798162cee4564515d, type: 3}
+  - {fileID: 21300000, guid: 6ad98baf3f2144cb9f85a1345dd48a2a, type: 3}
   SeamMaterial: {fileID: 2100000, guid: 5ed622e5225bb4a76aa5298673610181, type: 2}
   WindowLight: {fileID: 5239003365033861971, guid: 156c65bb2696b12419b4878e6a39bffe, type: 3}

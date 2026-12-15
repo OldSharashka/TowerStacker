@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Tower.Core;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.Serialization;
 
 namespace Tower.Unity.View
@@ -11,15 +10,17 @@ namespace Tower.Unity.View
     {
         [SerializeField] private PlanetMeshBuilder board;
         [SerializeField] private PlanetBuildingProfile buildings;
-        [SerializeField] private Material gridMaterial;
         [FormerlySerializedAs("placementAreaGlowMaterial")]
         [SerializeField] private Material placementFaceGlassMaterial;
         [SerializeField] private PlanetPlacementEffects effects;
         private PlanetBuildingSurface surface;
-        private Mesh gridMesh;
-        private MeshRenderer gridRenderer;
+        private CoastalWater shore;
+        [SerializeField] private bool showShallows = true;
+        [SerializeField] private bool useDistrictRoofs = true;
         private PlacementFaceGlass placementFaceGlass;
         private Camera scoreOutlineCamera;
+        [SerializeField] private bool showScoreRelations = true;
+        private PlacementRelations relations;
         public float WorldScale => transform.lossyScale.x;
 
         public Sprite BuildingIcon(int value)
@@ -30,8 +31,10 @@ namespace Tower.Unity.View
 
         private void Awake()
         {
-            surface = new PlanetBuildingSurface(transform,buildings,board.radius);
-            CreateGrid();
+            surface = new PlanetBuildingSurface(transform,buildings,board.radius,useDistrictRoofs);
+            var shader = Resources.Load<Shader>("TowerPlacementRelations");
+            if (shader) relations = new PlacementRelations(transform, board.radius, shader);
+            if (showShallows) shore = new CoastalWater(transform, board.radius);
             if (placementFaceGlassMaterial != null)
                 placementFaceGlass = new PlacementFaceGlass(transform, placementFaceGlassMaterial, board.radius);
         }
@@ -39,17 +42,32 @@ namespace Tower.Unity.View
         public void Place(PlacementResult placement)
         {
             surface.Place(placement.CellId,placement.Value);
+            shore?.Rebuild(surface);
+            placementFaceGlass?.RefreshCells(placement.TurnCompleted);
             effects.Play(placement.CellId,PlanetBuildingSurface.CellDirection(placement.CellId),board.radius);
         }
 
-        public void HighlightRegion(FaceId? face) => placementFaceGlass?.SetFace(face);
+        public void HighlightRegion(FaceId face, FaceState cells) => placementFaceGlass?.SetFace(face, cells);
+        public void HideRegion() => placementFaceGlass?.SetFace(null, null);
+        public void UpdateRegionCue(bool rotating, bool dragging) => placementFaceGlass?.UpdateCue(rotating, dragging);
 
-        public void ShowScoreSources(Camera camera, int target, IReadOnlyList<ScoreContribution> contributions)
+        public void PreviewCell(int cell) => relations?.Preview(cell);
+        public void ClearPreview() => relations?.Clear();
+
+        private void LateUpdate()
+        {
+            shore?.UpdateImpact();
+            if (scoreOutlineCamera) relations?.UpdateView(scoreOutlineCamera);
+        }
+
+        public void ShowScoreSources(Camera camera, int target, IReadOnlyList<ScoreContribution> contributions,
+            BoardTopology topology)
         {
             if (surface == null) return;
             if (scoreOutlineCamera != camera) BuildingScoreOutlineFeature.ClearTargets(scoreOutlineCamera);
             scoreOutlineCamera = camera;
             surface.ShowScoreSources(target, contributions);
+            if (showScoreRelations) relations?.Show(target, topology, contributions);
             BuildingScoreOutlineFeature.SetTargets(camera, surface.ScoreOutlineTargets, surface.ScoreHalos,
                 transform, board.radius);
         }
@@ -59,23 +77,23 @@ namespace Tower.Unity.View
             BuildingScoreOutlineFeature.ClearTargets(scoreOutlineCamera);
             scoreOutlineCamera = null;
             surface?.ClearScoreSources();
+            relations?.Clear();
         }
 
         private void OnDisable() => ClearScoreSources();
 
         public void ShowTitle(Camera camera)
         {
-            gridRenderer.enabled = false;
-            HighlightRegion(null);
+            HideRegion();
             effects.ShowTitle(camera, board.radius);
         }
 
-        public void ResetArt()
+        public void ResetArt(ulong seed)
         {
-            gridRenderer.enabled = true;
             ClearScoreSources();
-            surface?.Clear();
-            HighlightRegion(null);
+            surface?.Clear(seed);
+            shore?.Clear();
+            HideRegion();
             effects.ResetEffects();
         }
 
@@ -107,56 +125,15 @@ namespace Tower.Unity.View
 
         private static int ToIndex(float x) => Mathf.Clamp(Mathf.FloorToInt((x+1)*1.5f+1e-5f),0,2);
 
-        private void CreateGrid()
-        {
-            var go = new GameObject("3×3 Surface Grid",typeof(MeshFilter),typeof(MeshRenderer));
-            go.transform.SetParent(transform,false);
-            gridRenderer = go.GetComponent<MeshRenderer>();
-            gridRenderer.sharedMaterial = gridMaterial;
-            gridRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            gridMesh = new Mesh {name = "3×3 Surface Grid"};
-            go.GetComponent<MeshFilter>().sharedMesh = gridMesh;
-            var unique = new HashSet<(Vector3Int,Vector3Int)>();
-            var vertices = new List<Vector3>();
-            var triangles = new List<int>();
-            for (int f = 0; f < Board.FaceCount; f++)
-            for (int i = 0; i <= 3; i++)
-            for (int j = 0; j < 3; j++)
-            {
-                Add(f,i,j,i,j+1);
-                Add(f,j,i,j+1,i);
-            }
-            gridMesh.SetVertices(vertices);
-            gridMesh.SetTriangles(triangles,0);
-
-            void Add(int f,int x,int z,int nx,int nz)
-            {
-                Vector3Int a = Point(f,x,z), b = Point(f,nx,nz);
-                var key = a.x < b.x || a.x == b.x && (a.y < b.y || a.y == b.y && a.z < b.z) ? (a,b) : (b,a);
-                if (!unique.Add(key)) return;
-                const int segments = 12;
-                Vector3 width = Vector3.Cross(a,b).normalized * board.radius*.0032f;
-                int start = vertices.Count;
-                for (int s = 0; s <= segments; s++)
-                {
-                    var point = Vector3.Lerp(a,b,s/(float)segments).normalized * board.radius*1.008f;
-                    vertices.Add(point-width); vertices.Add(point+width);
-                    if (s == segments) continue;
-                    int index = start+2*s;
-                    triangles.Add(index); triangles.Add(index+2); triangles.Add(index+1);
-                    triangles.Add(index+1); triangles.Add(index+2); triangles.Add(index+3);
-                }
-            }
-        }
-
-        private static Vector3Int Point(int f,int x,int z) =>
+        internal static Vector3Int Point(int f,int x,int z) =>
             Vector3Int.RoundToInt(PlanetBuildingSurface.CubePoint(f,(2*x-3)/3f,(2*z-3)/3f)*3);
 
         private void OnDestroy()
         {
+            relations?.Dispose();
+            shore?.Dispose();
             surface?.Dispose();
             placementFaceGlass?.Dispose();
-            if (gridMesh) Destroy(gridMesh);
         }
     }
 }

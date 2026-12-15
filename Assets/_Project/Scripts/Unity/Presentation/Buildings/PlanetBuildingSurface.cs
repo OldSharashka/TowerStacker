@@ -18,6 +18,7 @@ namespace Tower.Unity.View
         private readonly int[,,] cells = new int[Board.FaceCount, Side + 2, Side + 2];
         private readonly int[,,,] signatures = new int[Board.FaceCount, Side + 1, Side + 1, 2];
         private readonly GameObject[,,,] rendered = new GameObject[Board.FaceCount, Side + 1, Side + 1, 2];
+        private readonly float[,,] coastBirth = new float[Board.FaceCount, Side + 1, Side + 1];
         private readonly Template[] templates = new Template[256];
         private readonly Dictionary<Vector3Int, List<Vector3Int>> seams = new();
         private static readonly Vector2Int[] ModuleCorners =
@@ -35,18 +36,25 @@ namespace Tower.Unity.View
         public IReadOnlyList<BuildingScoreOutlineFeature.Target> ScoreOutlineTargets => outlined;
         public IReadOnlyList<Mesh> ScoreHalos => visibleScoreHalos;
         private float maxRoofHeight;
+        private readonly DistrictRoofs districts;
 
         private Mesh seamMesh;
         private GameObject seamObject;
         private readonly List<Vector3> seamVertices = new();
         private readonly List<int> seamTriangles = new();
 
-        public PlanetBuildingSurface(Transform parent, PlanetBuildingProfile profile, float radius)
+        public PlanetBuildingSurface(Transform parent, PlanetBuildingProfile profile, float radius, bool useDistrictRoofs)
         {
             this.parent = parent;
             this.profile = profile;
             this.radius = radius;
             CacheTemplates();
+            var roofShader = useDistrictRoofs ? Resources.Load<Shader>("TowerDistrictRoof") : null;
+            if (roofShader && roofShader.isSupported)
+            {
+                districts = new DistrictRoofs(parent,radius,roofShader);
+                maxRoofHeight = Mathf.Max(maxRoofHeight,1.29f);
+            }
             for (int f = 0; f < Board.FaceCount; f++)
             for (int x = 0; x <= Side + 1; x++)
             for (int z = 0; z <= Side + 1; z++)
@@ -70,7 +78,6 @@ namespace Tower.Unity.View
                 cells[f,x,z] = type;
 
             int dirty = 1 << f;
-            bool seamChanged = false;
             foreach (var entries in seams.Values)
             {
                 bool joined = entries.Count > 1;
@@ -82,19 +89,22 @@ namespace Tower.Unity.View
                     if (cells[p.x,p.y,p.z] == next) continue;
                     cells[p.x,p.y,p.z] = next;
                     dirty |= 1 << p.x;
-                    seamChanged = true;
                 }
             }
 
             for (int face = 0; face < Board.FaceCount; face++)
                 if ((dirty & (1 << face)) != 0)
                     RebuildFace(face);
-            if (seamChanged) UpdateSeamMesh();
+            RebuildCoast();
+            UpdateSeamMesh();
+            districts?.Place(cellId,type);
         }
 
-        public void Clear()
+        public void Clear(ulong seed = 0)
         {
+            districts?.Clear(seed);
             ClearScoreSources();
+            coast.Clear();
             Array.Clear(cells,0,cells.Length);
             Array.Clear(signatures,0,signatures.Length);
             for (int f = 0; f < Board.FaceCount; f++)
@@ -111,6 +121,7 @@ namespace Tower.Unity.View
         public void Dispose()
         {
             Clear();
+            districts?.Dispose();
             if (seamMesh) UnityEngine.Object.Destroy(seamMesh);
             foreach (Mesh halo in scoreHalos)
                 if (halo) UnityEngine.Object.Destroy(halo);
@@ -134,6 +145,7 @@ namespace Tower.Unity.View
                     scoreModules.Add(new Vector3Int(face, x, z));
             }
 
+            districts?.AddOutlineTargets(scoreSources,outlined);
             foreach (Vector3Int module in scoreModules)
                 ApplyScoreOutline(module.x, module.y, module.z);
         }
@@ -272,6 +284,13 @@ namespace Tower.Unity.View
                 for (int i = 0; i < points.Length; i++)
                 {
                     Vector3 p = affine.MultiplyVector(points[i]) * .2f + Vector3.one * .5f;
+                    // Snap the imported foundation's tiny seam overshoots
+                    // before each face applies its own projection.
+                    if (pattern < 16)
+                    {
+                        if (p.x > -.006f && p.x < 1.006f) p.x = Mathf.Clamp01(p.x);
+                        if (p.z > -.006f && p.z < 1.006f) p.z = Mathf.Clamp01(p.z);
+                    }
                     if (pattern >= 16) maxRoofHeight = Mathf.Max(maxRoofHeight, Base + (1f + p.y) * Story);
                     Vector3 n = normalMatrix.MultiplyVector(normals[i]).normalized;
                     var tangent = tangents.Length == points.Length ? tangents[i] : new Vector4(1,0,0,1);
@@ -286,8 +305,11 @@ namespace Tower.Unity.View
                 foreach (Transform child in prefab.transform)
                     if (child.tag == "CannotBeModified_Light")
                         lights.Add(orient.MultiplyPoint3x4(child.localPosition)*.2f + Vector3.one*.5f);
-                templates[pattern] = new Template(result,triangles,lights.ToArray());
+                var template = new Template(result,triangles,lights.ToArray());
+                templates[pattern] = template;
             }
+            float crossing = templates[3]?.WallCrossing() ?? .322f;
+            for (int bits=1; bits<15; bits++) templates[bits]?.FitWaterline(bits,crossing);
         }
 
         private void RebuildFace(int f)
@@ -298,9 +320,10 @@ namespace Tower.Unity.View
                 int a = cells[f,x,z], b = cells[f,x,z+1], c = cells[f,x+1,z+1], d = cells[f,x+1,z];
                 int signature = a | b << 2 | c << 4 | d << 6;
                 int bits = (a > 0 ? 8 : 0) | (b > 0 ? 4 : 0) | (c > 0 ? 2 : 0) | (d > 0 ? 1 : 0);
-                for (int y = 0; y < 2; y++)
+                for (int y = 0; y < (districts == null ? 2 : 1); y++)
                 {
                     if (signatures[f,x,z,y] == signature) continue;
+                    if (y == 0) coastBirth[f,x,z] = Time.time;
                     signatures[f,x,z,y] = signature;
                     Release(rendered[f,x,z,y]);
                     var template = templates[y == 0 ? bits : bits << 4];
@@ -308,6 +331,133 @@ namespace Tower.Unity.View
                         BuildModule(f,x,z,y,template,new[] { a,b,c,d });
                 }
             }
+        }
+
+        private struct CoastEdge
+        {
+            public Vector3 a, b, outward;
+            public Vector3Int ka, kb;
+            public float birth;
+            public int mask;
+            public bool drop;
+        }
+        private readonly List<CoastEdge> coast = new();
+        private readonly Dictionary<Vector3Int,Vector3> normals = new();
+        private readonly HashSet<Vector3Int> diagonalCorners = new();
+
+        // Cube coordinates give both faces the same key, including reversed
+        // axes. Snap before projection to avoid even sub-pixel cracks.
+        private static Vector3Int CoastKey(Vector3 p) => Vector3Int.RoundToInt(p*10000f);
+
+        private void AddCoast(Vector3 p, Vector3 q, float birth, int mask, Vector3 sea, bool drop)
+        {
+            Vector3Int ka = CoastKey(p), kb = CoastKey(q);
+            Vector3 a = ((Vector3)ka).normalized, b = ((Vector3)kb).normalized;
+            Vector3 outward = Vector3.Cross(a,b).normalized;
+            if (Vector3.Dot(outward,sea) < 0) outward = -outward;
+            normals.TryGetValue(ka,out var na);
+            normals.TryGetValue(kb,out var nb);
+            normals[ka] = na + outward;
+            normals[kb] = nb + outward;
+            coast.Add(new CoastEdge { a=a,b=b,ka=ka,kb=kb,outward=outward,birth=birth,mask=mask,drop=drop });
+        }
+
+        private readonly Dictionary<Vector3Int,Vector3> offsets = new();
+        private readonly Dictionary<Vector3Int,Vector3> backingOffsets = new();
+
+        private void JoinCoast()
+        {
+            // The two bisectors meet on the inside of a bend. Restrict the
+            // depth at BOTH ends before that intersection, including in short
+            // modules next to a cube corner. The liner faces the other way.
+            backingOffsets.Clear();
+            foreach (var edge in coast)
+            {
+                Vector3 tangent = (edge.b-edge.a).normalized;
+                Vector3 Miter(Vector3Int key)
+                {
+                    Vector3 n = normals[key].normalized;
+                    return n/Mathf.Max(.001f,Vector3.Dot(n,edge.outward));
+                }
+                Vector3 left = Miter(edge.ka), right = Miter(edge.kb);
+                float converge = Vector3.Dot(left-right,tangent);
+                float span = .80f*Vector3.Distance(edge.a,edge.b);
+                float depth = converge > 0 ? Mathf.Min(CoastalWater.Reach,span/converge) : CoastalWater.Reach;
+                float inset = converge < 0 ? Mathf.Min(.061f,-span/converge) : .061f;
+                Limit(offsets,edge.ka,left*(depth/CoastalWater.Reach),1.38f);
+                Limit(offsets,edge.kb,right*(depth/CoastalWater.Reach),1.38f);
+                Limit(backingOffsets,edge.ka,left*inset,.095f);
+                Limit(backingOffsets,edge.kb,right*inset,.095f);
+            }
+        }
+
+        private static void Limit(Dictionary<Vector3Int,Vector3> map, Vector3Int key, Vector3 value, float cap)
+        {
+            if (!map.TryGetValue(key,out var old) || value.sqrMagnitude < old.sqrMagnitude)
+                map[key] = Vector3.ClampMagnitude(value,cap);
+        }
+
+        public void WriteWaterline(CoastalWater water)
+        {
+            foreach (var e in coast)
+                water.AddSegment(e.a,e.b,e.birth,e.mask,e.outward,e.drop,offsets[e.ka],offsets[e.kb]);
+        }
+
+        // Use the same seam-adjusted footprints and projection as BuildModule.
+        // A fully surrounded module has no exposed waterline.
+        private void RebuildCoast()
+        {
+            coast.Clear();
+            normals.Clear();
+            diagonalCorners.Clear();
+            offsets.Clear();
+            for (int f = 0; f < Board.FaceCount; f++)
+            for (int x = 0; x <= Side; x++)
+            for (int z = 0; z <= Side; z++)
+            {
+                int bits = WaterlineMask(f,x,z);
+                var line = templates[bits]?.Waterline;
+                if (line == null) continue;
+                // Extend the junction type onto the short wall sections on both sides.
+                int cornerX = ((x + GroupSize/2) / GroupSize) * GroupSize;
+                int cornerZ = ((z + GroupSize/2) / GroupSize) * GroupSize;
+                int cornerMask = WaterlineMask(f,cornerX,cornerZ);
+                Vector3 origin = CubePoint(f,Anchor(x),Anchor(z));
+                Vector3 dx = CubePoint(f,Anchor(x+1),Anchor(z)) - origin;
+                Vector3 dz = CubePoint(f,Anchor(x),Anchor(z+1)) - origin;
+                Vector3 Project(Vector3 p) => origin + dx*p.x + dz*p.z;
+                // Occupancy gradient points inland in template space. Its
+                // projection identifies the water side even on mirrored faces.
+                int a = (bits>>3)&1, b = (bits>>2)&1, c = (bits>>1)&1, d = bits&1;
+                float birth = coastBirth[f,x,z];
+                int longest = -1;
+                float best = 0;
+                if (Time.time-birth < .96f && (x+z+f)%2 == 0 && cornerMask != 5 && cornerMask != 10)
+                {
+                    for (int i = 0; i < line.Count; i += 2)
+                    {
+                        float length = (line[i]-line[i+1]).sqrMagnitude;
+                        if (length > best) { best = length; longest = i; }
+                    }
+                }
+                for (int i = 0; i < line.Count; i += 2)
+                {
+                    var mid = (line[i]+line[i+1])*.5f;
+                    Vector3 sea = dx*Mathf.Lerp(a-d,b-c,mid.z)+dz*Mathf.Lerp(a-b,d-c,mid.x);
+                    Vector3 start = Project(line[i]), end = Project(line[i+1]);
+                    AddCoast(start,end,birth,cornerMask,sea,i == longest);
+                    // FitWaterline emits two legs per bend, meeting at this endpoint.
+                    if ((bits == 5 || bits == 10) && i % 4 == 0)
+                        diagonalCorners.Add(CoastKey(end));
+                }
+            }
+            JoinCoast();
+        }
+
+        private int WaterlineMask(int f, int x, int z)
+        {
+            return (cells[f,x,z] > 0 ? 8 : 0) | (cells[f,x,z+1] > 0 ? 4 : 0) |
+                           (cells[f,x+1,z+1] > 0 ? 2 : 0) | (cells[f,x+1,z] > 0 ? 1 : 0);
         }
 
         private GameObject BuildModule(int face, int x, int z, int story, Template template, int[] types)
@@ -324,7 +474,7 @@ namespace Tower.Unity.View
             var go = new GameObject($"Building_{face}_{x}_{z}_{story}",typeof(MeshFilter),typeof(MeshRenderer));
             go.transform.SetParent(parent,false);
             go.GetComponent<MeshFilter>().sharedMesh = mesh;
-            go.GetComponent<MeshRenderer>().sharedMaterials = profile.TypeMaterials;
+            go.GetComponent<MeshRenderer>().sharedMaterials = districts?.QuayMaterials ?? profile.TypeMaterials;
             if (profile.WindowLight)
                 foreach (var point in template.Lights)
                 {
@@ -347,6 +497,8 @@ namespace Tower.Unity.View
                 if (cells[p.x,p.y,p.z] == 0) continue;
                 AddSeamPatch(p);
             }
+            foreach (var e in coast) AddWallBacking(e);
+            foreach (var key in diagonalCorners) AddCornerPost(key);
             if (seamVertices.Count == 0)
             {
                 if (seamObject) seamObject.SetActive(false);
@@ -359,7 +511,7 @@ namespace Tower.Unity.View
                 seamMesh = new Mesh {name = "Building Seam Backing"};
                 seamObject.GetComponent<MeshFilter>().sharedMesh = seamMesh;
                 var renderer = seamObject.GetComponent<MeshRenderer>();
-                renderer.sharedMaterial = profile.SeamMaterial;
+                renderer.sharedMaterial = districts != null ? districts.QuayMaterials[0] : profile.SeamMaterial;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
             }
             seamMesh.Clear();
@@ -367,6 +519,60 @@ namespace Tower.Unity.View
             seamMesh.SetTriangles(seamTriangles,0);
             seamMesh.RecalculateNormals();
             seamObject.SetActive(true);
+        }
+
+        // Diagonal lots leave two open ends above the arch. Close each with
+        // a recessed faceted post, without filling the water between the lots.
+        private void AddCornerPost(Vector3Int key)
+        {
+            Vector3 n = ((Vector3)key).normalized;
+            Vector3 dir = normals[key].normalized;
+            Vector3 centre = (n-dir*.043f).normalized;
+            Vector3 x = Vector3.Cross(centre,dir).normalized;
+            Vector3 z = Vector3.Cross(x,centre);
+            int start = seamVertices.Count;
+            for (int ring=0; ring<4; ring++)
+            {
+                float width = ring == 0 || ring == 3 ? .019f : .016f;
+                float height = ring == 0 ? 1.012f : ring == 1 ? 1.022f : ring == 2 ? 1.074f : 1.084f;
+                for (int i=0; i<8; i++)
+                {
+                    float angle = (i+.5f)*Mathf.PI/4;
+                    Vector3 p = centre + width*(x*Mathf.Cos(angle)+z*Mathf.Sin(angle));
+                    seamVertices.Add(p.normalized*(radius*height));
+                    if (ring == 0) continue;
+                    int k = start+ring*8+i;
+                    int next = start+ring*8+((i+1)&7);
+                    seamTriangles.Add(k-8); seamTriangles.Add(k); seamTriangles.Add(next-8);
+                    seamTriangles.Add(next-8); seamTriangles.Add(k); seamTriangles.Add(next);
+                }
+            }
+            for (int i=1; i<7; i++)
+            {
+                seamTriangles.Add(start); seamTriangles.Add(start+i); seamTriangles.Add(start+i+1);
+                seamTriangles.Add(start+24); seamTriangles.Add(start+25+i); seamTriangles.Add(start+24+i);
+            }
+        }
+
+        // Recess the liner behind the model. It only shows through open
+        // joints between the stone base, its upper trim and the district deck.
+        private void AddWallBacking(CoastEdge e)
+        {
+            int steps = Mathf.Max(1,Mathf.CeilToInt(Vector3.Distance(e.a,e.b)/.045f));
+            bool reverse = Vector3.Dot(Vector3.Cross(e.a,e.b),e.outward) < 0;
+            for (int i=0; i<=steps; i++)
+            {
+                float t = i/(float)steps;
+                Vector3 p = Vector3.Lerp(e.a,e.b,t);
+                Vector3 side = Vector3.Lerp(backingOffsets[e.ka],backingOffsets[e.kb],t);
+                Vector3 n = (p-side).normalized;
+                int k = seamVertices.Count;
+                seamVertices.Add(n*radius*(reverse ? 1.079f : .994f));
+                seamVertices.Add(n*radius*(reverse ? .994f : 1.079f));
+                if (i == 0) continue;
+                seamTriangles.Add(k-2); seamTriangles.Add(k-1); seamTriangles.Add(k);
+                seamTriangles.Add(k); seamTriangles.Add(k-1); seamTriangles.Add(k+1);
+            }
         }
 
         private void AddSeamPatch(Vector3Int p)
@@ -425,6 +631,53 @@ namespace Tower.Unity.View
             public readonly BuildingVertex[] Vertices;
             public readonly int[] Triangles;
             public readonly Vector3[] Lights;
+            public List<Vector3> Waterline { get; private set; }
+
+            // Use the measured straight wall section as the shared crossing on
+            // every module edge. Corner meshes also contain buried braces and
+            // bevels whose independent slices cannot form a closed shoreline.
+            public float WallCrossing()
+            {
+                const float seaLevel = (1f - Base) / Story;
+                float sum = 0;
+                int count = 0;
+                for (int i = 0; i < Triangles.Length; i += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 a = Vertices[Triangles[i+k]].Position;
+                    Vector3 b = Vertices[Triangles[i+(k+1)%3]].Position;
+                    if ((a.y < seaLevel) == (b.y < seaLevel)) continue;
+                    sum += Mathf.Lerp(a.x,b.x,(seaLevel-a.y)/(b.y-a.y));
+                    count++;
+                }
+                return count > 0 ? sum/count : .322f;
+            }
+
+            public void FitWaterline(int bits, float crossing)
+            {
+                Waterline = new List<Vector3>(8);
+                // Corners run in template order: (0,0), (0,1), (1,1), (1,0).
+                bool Land(int k) => (bits & (8 >> (k & 3))) != 0;
+                Vector3 At(int k) => new Vector3(ModuleCorners[k & 3].x,0,ModuleCorners[k & 3].y);
+                Vector3 Cut(int k) => Vector3.Lerp(At(k),At(k+1),Land(k) ? 1-crossing : crossing);
+                if (bits == 3 || bits == 6 || bits == 9 || bits == 12)
+                {
+                    int edge = Land(0) != Land(1) ? 0 : 1;
+                    Waterline.Add(Cut(edge));
+                    Waterline.Add(Cut(edge+2));
+                    return;
+                }
+                // Opposite occupied quadrants leave two distinct water pockets.
+                for (int k=0; k<4; k++)
+                {
+                    if (Land(k) == Land(k+1) || Land(k) == Land(k+3)) continue;
+                    if (Land(k) && Land(k+2)) continue;
+                    Vector3 a = Cut(k+3), b = Cut(k), bend = a+b-At(k);
+                    Waterline.Add(a); Waterline.Add(bend);
+                    Waterline.Add(bend); Waterline.Add(b);
+                }
+            }
+
             public Template(BuildingVertex[] vertices,int[] triangles,Vector3[] lights)
             {
                 Vertices = vertices; Triangles = triangles; Lights = lights;

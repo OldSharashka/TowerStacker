@@ -2,9 +2,10 @@ Shader "Tower/Placement Face Glass"
 {
     Properties
     {
-        _GlassColor("Glass Color", Color) = (0.70, 0.74, 0.96, 0.115)
-        _EdgeColor("Edge Glow", Color) = (0.65, 0.71, 0.92, 0.43)
-        _RimColor("Rim Highlight", Color) = (0.92, 0.88, 1, 0.86)
+        _GlassColor("Glass Color", Color) = (0.59, 0.314, 0.97, 0.42)
+        _EdgeColor("Edge Glow", Color) = (0.74, 0.52, 1, 0.78)
+        _RimColor("Rim Highlight", Color) = (0.935, 0.85, 1, 0.96)
+        _GridColor("Cell Dividers", Color) = (0.77, 0.93, 1, 0.46)
         _InnerGlowWidth("Inner Glow Width", Range(0.05, 0.6)) = 0.25
         _SurfaceRadius("Surface Radius", Float) = 1
     }
@@ -28,8 +29,11 @@ Shader "Tower/Placement Face Glass"
                 half4 _GlassColor;
                 half4 _EdgeColor;
                 half4 _RimColor;
+                half4 _GridColor;
                 float _InnerGlowWidth;
                 float _SurfaceRadius;
+                float4 _OpenRows;
+                float4 _FaceCue;
             CBUFFER_END
 
             struct Attributes
@@ -69,25 +73,59 @@ Shader "Tower/Placement Face Glass"
                     smoothstep(-0.88, -0.2, reflected.x) * (1 - smoothstep(0.55, 0.95, reflected.x));
                 half fresnel = (1 - facing) * (1 - facing);
 
-                float2 panel = input.panel;
-                float edgeDistance = 1 - max(abs(panel.x), abs(panel.y));
-                half bevel = 1 - smoothstep(0.004, 0.046, edgeDistance);
-                half bevelLight = smoothstep(-0.62, 0.62, panel.y - panel.x * 0.45);
-                // The falloff is measured from the panel perimeter, so it stays inside the glass.
+                float now = _Time.y;
+                half fadeIn = smoothstep(0, 0.28, now - _FaceCue.x);
+                half fadeOut = _FaceCue.z < 0 ? 1 : 1 - smoothstep(0, 0.18, now - _FaceCue.z);
+                float elapsed = now - _FaceCue.y;
+                half arrival = _FaceCue.y < 0 ? 0 : 1 - smoothstep(0, 0.48, elapsed);
+                half breath = 0.5 - 0.5 * cos(elapsed * 2.0943951);
+                half emphasis = saturate(0.16 * breath + 0.84 * arrival + 0.44 * _FaceCue.w);
+
+                // Derive cell coordinates from the cube projection, not the inset bevel UV.
+                float2 local = input.positionOS.xy / input.positionOS.z;
+                float2 grid = (local * float2(1,-1) + 1) * 1.5;
+                float2 index = floor(grid);
+                float row = index.y < 1 ? _OpenRows.x : (index.y < 2 ? _OpenRows.y : _OpenRows.z);
+                half open = fmod(floor(row * exp2(-index.x)), 2);
+                half late = saturate((4 - _OpenRows.w) / 3);
+                float2 cell = abs(frac(grid) - 0.5) * 2;
+                // Rounded, inset markers remain visible between tall buildings.
+                float inset = lerp(0.12, 0.265, late);
+                float2 q = cell - (1 - inset - 0.14);
+                float sd = length(max(q,0)) + min(max(q.x,q.y),0) - 0.14;
+                float feather = max(fwidth(sd) * 0.65, 0.002);
+                half ring = 1 - smoothstep(0.009 + 0.018 * late, 0.009 + 0.018 * late + feather, abs(sd));
+                half halo = 1 - smoothstep(0, 0.16, abs(sd));
+                half strength = saturate(0.09 + 0.06 * (9 - _OpenRows.w) + late * 0.76 + emphasis * 0.22);
+                half marker = step(_OpenRows.w, 3.0) * open * strength * (ring * 0.85 + halo * 0.32);
+
+                float edgeDistance = 1 - max(abs(input.panel.x), abs(input.panel.y));
                 half inwardGlow = 1 - smoothstep(0, _InnerGlowWidth, edgeDistance);
                 inwardGlow *= inwardGlow;
-                half3 shade = lerp(_GlassColor.rgb, half3(0.90, 0.94, 1), reflection * 0.44 + fresnel * 0.10);
-                half3 edgeShade = _EdgeColor.rgb * lerp(0.82, 1, bevelLight);
-                half3 color = lerp(shade, _EdgeColor.rgb, inwardGlow * 0.82);
-                half opacity = saturate(_GlassColor.a + reflection * 0.06 + fresnel * 0.06);
-                opacity += (1 - opacity) * inwardGlow * _EdgeColor.a;
-                color = lerp(color, edgeShade, bevel * 0.75);
+                float edgeAA = max(fwidth(edgeDistance) * 0.65, 0.002);
+                half rim = 1 - smoothstep(0.032 - edgeAA, 0.032 + edgeAA, edgeDistance);
+                half3 color = lerp(_GlassColor.rgb, half3(0.90, 0.94, 1), reflection * 0.23 + fresnel * 0.06);
+                // Preserve the water texture while separating late-game cells from cyan shallows.
+                color = lerp(color, _EdgeColor.rgb, open * late * 0.24);
+                half opacity = _GlassColor.a + reflection * 0.04 + fresnel * 0.04 + open * late * 0.08;
+                half glow = inwardGlow * _EdgeColor.a * (0.9 + emphasis * 0.44);
+                color = lerp(color, _EdgeColor.rgb, glow);
+                opacity += (1 - opacity) * glow;
+                // Only the four interior dividers. Measure distance in screen pixels
+                // before compositing the rim, so the frame and last-cell markers stay dominant.
+                float2 dx = ddx(grid);
+                float2 dy = ddy(grid);
+                float2 perPixel = max(sqrt(dx * dx + dy * dy), 1e-5);
+                float2 distancePx = abs(abs(grid - 1.5) - 0.5) / perPixel;
+                half divider = 1 - smoothstep(0.15, 1.22, min(distancePx.x, distancePx.y));
+                half ink = divider * _GridColor.a * (1 + 0.38 * _FaceCue.w) * (1 - 0.25 * late);
+                color = lerp(color, _GridColor.rgb, ink);
+                opacity += (1 - opacity) * ink;
 
-                float feather = max(fwidth(edgeDistance) * 0.65, 0.002);
-                half rim = 1 - smoothstep(0.016 - feather, 0.016 + feather, edgeDistance);
-                half highlight = rim * _RimColor.a * lerp(0.42, 1, bevelLight);
-                opacity += (1 - opacity) * highlight;
-                return half4(lerp(color, _RimColor.rgb, highlight), opacity * visible);
+                half stroke = saturate(max(rim * _RimColor.a, marker));
+                color = lerp(color, _RimColor.rgb * (1 + emphasis * 0.6), stroke);
+                opacity += (1 - opacity) * stroke;
+                return half4(color, saturate(opacity) * visible * fadeIn * fadeOut);
             }
             ENDHLSL
         }

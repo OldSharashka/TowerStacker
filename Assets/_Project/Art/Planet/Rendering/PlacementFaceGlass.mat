@@ -25,10 +25,10 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _InnerGlowWidth: 0.25
+    - _InnerGlowWidth: 0.24
     - _SurfaceRadius: 1
     m_Colors:
-    - _EdgeColor: {r: 0.65, g: 0.36, b: 1, a: 0.43}
-    - _RimColor: {r: 0.81, g: 0.63, b: 1, a: 0.86}
-    - _GlassColor: {r: 0.59, g: 0.38, b: 0.90, a: 0.5}
+    - _EdgeColor: {r: 0.74, g: 0.52, b: 1, a: 0.78}
+    - _RimColor: {r: 0.935, g: 0.85, b: 1, a: 0.96}
+    - _GlassColor: {r: 0.59, g: 0.314, b: 0.97, a: 0.42}
   m_BuildTextureStacks: []

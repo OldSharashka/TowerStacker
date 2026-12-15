@@ -4,216 +4,147 @@ using UnityEngine.UI;
 
 namespace Tower.Unity.View
 {
-    /// <summary>
-    /// 正式 HUD（替换之前的 OnGUI 临时面板）：回合 / 轮 / 分数 / 进度条 / 区域 / 重掷，
-    /// 以及底部提示行和右下角事件日志。
-    /// 文字用 uGUI Text + 系统动态字体：TMP 默认字体没有中文字形，白盒阶段先用这个，
-    /// 等接入中文 TMP 字体资源再统一换回去。
-    /// </summary>
     public sealed class HudView : MonoBehaviour
     {
-        private const float PanelWidth = 440f;
-        private const float StatusPanelHeight = 176f;
-        private const float BarWidth = 408f;
-        internal const string PlacementHint = "从下方面板拖到格子里";
+        internal const string PlacementHint = "拖动金框内的建筑，放入高亮面空格";
+        private const float BarWidth = 286f;
+        private static readonly Vector2 Left = new Vector2(0,1);
+        private static readonly Vector2 Right = Vector2.one;
+        private static readonly Vector2 Bottom = new Vector2(.5f,0);
+        private static readonly string[] Faces = { "正面", "背面", "右侧", "左侧", "顶部", "底部" };
 
-        private Text _turn;
-        private Text _score;
-        private Text _region;
-        private Text _playRules;
-        private Text _scoringRules;
-        private TowerRun _rulesRun;
-        private Text _hint;
-        private Text _message;
-        private Text _log;
-        private RectTransform _barFill;
+        private Text score, target, turn, region, instructions, helpLabel, hint;
+        private RectTransform panel, bar, help, rules, strip;
+        private TowerRun currentRun;
+        private string actionText = PlacementHint;
+        private string notice = string.Empty;
 
-        private string _lastHint = string.Empty;
-        private string _lastMessage = string.Empty;
-        private readonly string[] _logLines = new string[3];
-
-        private static readonly Color PanelColor = new Color(0.08f, 0.09f, 0.12f, 0.90f);
-        private static readonly Color TextMain = new Color(0.90f, 0.92f, 0.95f);
-        private static readonly Color TextDim = new Color(0.62f, 0.65f, 0.72f);
-        private static readonly Color BarBack = new Color(0.18f, 0.20f, 0.24f, 1f);
-        private static readonly Color BarFillColor = new Color(1f, 0.72f, 0.25f, 1f);
-
-        public static HudView Create(Transform canvasRoot)
+        public static HudView Create(Transform root)
         {
-            var go = new GameObject("Hud", typeof(RectTransform));
-            go.transform.SetParent(canvasRoot, false);
-
-            var view = go.AddComponent<HudView>();
+            var rt = UiFactory.CreateRect(root, "Hud", Vector2.zero, Vector2.one,
+                new Vector2(.5f,.5f), Vector2.zero, Vector2.zero);
+            var view = rt.gameObject.AddComponent<HudView>();
             view.Build();
             return view;
         }
 
+        private RectTransform Box(string name, Vector2 corner, float x, float y, float w, float h)
+        {
+            var rect = UiFactory.CreateRect(transform,name,corner,corner,corner,new Vector2(x,y),new Vector2(w,h));
+            UiFactory.Rounded(rect,"Background",UiFactory.Navy).raycastTarget = true;
+            return rect;
+        }
+
+        private static Text Label(Transform parent, string name, string value, int size, Color color,
+            float x, float y, float w, float h, TextAnchor align = TextAnchor.MiddleLeft)
+        {
+            return UiFactory.CreateLabel(parent,name,value,size,color,align,new Vector2(x,-y),new Vector2(w,h));
+        }
+
         private void Build()
         {
-            var root = GetComponent<RectTransform>();
-            root.anchorMin = Vector2.zero;
-            root.anchorMax = Vector2.one;
-            root.offsetMin = Vector2.zero;
-            root.offsetMax = Vector2.zero;
+            const float margin = UiFactory.Margin;
+            panel = Box("Status",Left,margin,-margin,330,144);
+            score = Label(panel,"Score","",42,UiFactory.Gold,22,10,153,55);
+            score.fontStyle = FontStyle.Bold;
+            target = Label(panel,"Target","",UiFactory.BodySize,UiFactory.Paper,169,18,139,38,TextAnchor.MiddleRight);
+            var track = UiFactory.CreateRect(panel,"Progress",Left,Left,Left,new Vector2(22,-74),new Vector2(BarWidth,8));
+            UiFactory.Rounded(track,"Track",UiFactory.Slate);
+            bar = UiFactory.CreateRect(track,"Fill",Left,Left,Left,Vector2.zero,new Vector2(0,8));
+            UiFactory.Rounded(bar,"Line",UiFactory.Gold);
+            turn = Label(panel,"Turn","",UiFactory.BodySize,UiFactory.Paper,22,94,156,34);
+            region = Label(panel,"Region","",20,UiFactory.Mint,152,94,156,34,TextAnchor.MiddleRight);
 
-            RectTransform panel = UiFactory.CreateRect(
-                transform, "Panel",
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(24f, -24f), new Vector2(PanelWidth, StatusPanelHeight));
-            UiFactory.CreateImage(panel, "Bg", PanelColor, false);
+            help = Box("Help",Right,-156,-margin,120,50);
+            helpLabel = Label(help,"Title","帮助",UiFactory.ButtonSize,UiFactory.Paper,0,0,120,50,TextAnchor.MiddleCenter);
+            helpLabel.fontStyle = FontStyle.Bold;
+            var button = help.gameObject.AddComponent<Button>();
+            button.targetGraphic = help.GetComponentInChildren<Image>();
+            button.onClick.AddListener(() => SetHelp(!rules.gameObject.activeSelf));
+            rules = Box("Rules",Right,-margin,-88,464,348);
+            Label(rules,"Title","建造与计分",25,UiFactory.Gold,24,15,416,38).fontStyle = FontStyle.Bold;
+            instructions = Label(rules,"Instructions","",UiFactory.BodySize,UiFactory.Paper,24,62,416,262,TextAnchor.UpperLeft);
+            instructions.lineSpacing = 1.24f;
+            instructions.horizontalOverflow = HorizontalWrapMode.Wrap;
+            SetHelp(false);
 
-            UiFactory.CreateLabel(panel, "Title", "高塔堆叠者 · 白盒", 17, TextDim, TextAnchor.MiddleLeft,
-                new Vector2(16f, -12f), new Vector2(PanelWidth - 32f, 24f));
-
-            _turn = UiFactory.CreateLabel(panel, "Turn", "回合 01/18    轮 1/3", 21, TextMain, TextAnchor.MiddleLeft,
-                new Vector2(16f, -40f), new Vector2(PanelWidth - 32f, 28f));
-
-            _score = UiFactory.CreateLabel(panel, "Score", "分数 0 / 170", 26, TextMain, TextAnchor.MiddleLeft,
-                new Vector2(16f, -72f), new Vector2(PanelWidth - 32f, 34f));
-            _score.fontStyle = FontStyle.Bold;
-
-            RectTransform bar = UiFactory.CreateRect(
-                panel, "Bar",
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(16f, -112f), new Vector2(BarWidth, 12f));
-            UiFactory.CreateImage(bar, "Back", BarBack, false);
-
-            _barFill = UiFactory.CreateRect(
-                bar, "Fill",
-                new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
-                Vector2.zero, new Vector2(0f, 0f));
-            UiFactory.CreateImage(_barFill, "Color", BarFillColor, false);
-
-            _region = UiFactory.CreateLabel(panel, "Region", "区域 FRONT · 剩 9 格 · 重掷 1", 17, TextDim, TextAnchor.MiddleLeft,
-                new Vector2(16f, -130f), new Vector2(PanelWidth - 32f, 24f));
-
-            BuildRulesPanel(panel);
-
-            _hint = UiFactory.CreateLabel(
-                transform, "Hint", PlacementHint, 22, TextMain, TextAnchor.MiddleCenter,
-                Vector2.zero, new Vector2(1200f, 32f));
-            RectTransform hintRect = _hint.rectTransform;
-            hintRect.anchorMin = new Vector2(0.5f, 0f);
-            hintRect.anchorMax = new Vector2(0.5f, 0f);
-            hintRect.pivot = new Vector2(0.5f, 0f);
-            hintRect.anchoredPosition = new Vector2(0f, DiceTrayView.TopOffset + 44f);
-
-            _message = UiFactory.CreateLabel(
-                transform, "Message", string.Empty, 22, new Color(1f, 0.78f, 0.45f), TextAnchor.MiddleCenter,
-                Vector2.zero, new Vector2(1200f, 30f));
-            RectTransform messageRect = _message.rectTransform;
-            messageRect.anchorMin = new Vector2(0.5f, 0f);
-            messageRect.anchorMax = new Vector2(0.5f, 0f);
-            messageRect.pivot = new Vector2(0.5f, 0f);
-            messageRect.anchoredPosition = new Vector2(0f, DiceTrayView.TopOffset + 12f);
-
-            _log = UiFactory.CreateLabel(
-                transform, "Log", string.Empty, 16, TextDim, TextAnchor.LowerRight,
-                Vector2.zero, new Vector2(560f, 96f));
-            RectTransform logRect = _log.rectTransform;
-            logRect.anchorMin = new Vector2(1f, 0f);
-            logRect.anchorMax = new Vector2(1f, 0f);
-            logRect.pivot = new Vector2(1f, 0f);
-            logRect.anchoredPosition = new Vector2(-24f, 24f);
+            strip = Box("Action",Bottom,0,DiceTrayView.TopOffset+10,400,44);
+            strip.GetComponentInChildren<Image>().raycastTarget = false;
+            hint = Label(strip,"Hint",PlacementHint,UiFactory.BodySize,UiFactory.Paper,0,0,0,0,TextAnchor.MiddleCenter);
+            var rt = hint.rectTransform;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(16,4);
+            rt.offsetMax = new Vector2(-16,-4);
+            hint.horizontalOverflow = HorizontalWrapMode.Wrap;
+            UpdateStrip();
         }
 
-        private void BuildRulesPanel(RectTransform statusPanel)
+        private void SetHelp(bool open)
         {
-            RectTransform panel = UiFactory.CreateRect(
-                transform, "Rules",
-                statusPanel.anchorMin, statusPanel.anchorMax, statusPanel.pivot,
-                statusPanel.anchoredPosition + Vector2.down * (StatusPanelHeight + 10f),
-                new Vector2(PanelWidth, 202f));
-            UiFactory.CreateImage(panel, "Bg", PanelColor, false);
-
-            float textWidth = PanelWidth - 32f;
-            UiFactory.CreateLabel(panel, "PlayTitle", "游戏规则", 19, BarFillColor, TextAnchor.MiddleLeft,
-                new Vector2(16f, -10f), new Vector2(textWidth, 24f));
-            _playRules = UiFactory.CreateLabel(panel, "PlayRules", string.Empty, 17, TextMain, TextAnchor.UpperLeft,
-                new Vector2(16f, -36f), new Vector2(textWidth, 60f));
-
-            UiFactory.CreateLabel(panel, "ScoringTitle", "基础计分", 19, BarFillColor, TextAnchor.MiddleLeft,
-                new Vector2(16f, -100f), new Vector2(textWidth, 24f));
-            _scoringRules = UiFactory.CreateLabel(panel, "ScoringRules", string.Empty, 17, TextMain, TextAnchor.UpperLeft,
-                new Vector2(16f, -126f), new Vector2(textWidth, 60f));
+            rules.gameObject.SetActive(open);
+            helpLabel.text = open ? "收起" : "帮助";
+            helpLabel.color = open ? UiFactory.Mint : UiFactory.Paper;
         }
 
-        private void RefreshRules(TowerRun run)
+        public void CloseHelp() => SetHelp(false);
+
+        public bool Contains(Vector2 point)
         {
-            if (_rulesRun == run) return;
-
-            _rulesRun = run;
-            _playRules.text =
-                $"每回合依次在星球的高亮面放 {run.Settings.DicePerTurn} 栋建筑。\n" +
-                $"首栋放下前可整组重掷 {run.Settings.RerollsPerTurn} 次。\n" +
-                "星球铺满后达到目标分数即获胜。";
-            _scoringRules.text =
-                $"同类建筑边相邻 +{run.Scoring.EdgeSamePoints}，异类建筑角相邻 +{run.Scoring.DiagDiffPoints}。\n" +
-                "逐个计分，跨面也算。\n" +
-                "每3回合进行一次规则卡牌选择。";
+            bool Hit(RectTransform r) => r.gameObject.activeInHierarchy &&
+                RectTransformUtility.RectangleContainsScreenPoint(r,point,null);
+            // The hint changes width during a preview. It must not cancel its own hover.
+            return Hit(panel) || Hit(help) || Hit(rules);
         }
 
-        /// <summary>每回合/每次落子后刷新。pending 时显示刚打完的那一回合（Core 已经切到下回合了）。</summary>
-        public void Refresh(TowerRun run, bool pending, FaceId lastFace, int lastDiceCount)
+        public void Refresh(TowerRun run, bool pending, FaceId lastFace)
         {
             if (run == null) return;
-
-            RefreshRules(run);
-
-            int turnNumber = pending ? Mathf.Max(1, run.State.TurnIndex) : run.State.TurnIndex + 1;
-            turnNumber = Mathf.Clamp(turnNumber, 1, run.Settings.TurnsPerRun);
-            int roundNumber = (turnNumber - 1) / run.Settings.TurnsPerRound + 1;
-            FaceId face = pending ? lastFace : run.CurrentFace;
-            int placed = pending ? lastDiceCount : run.PlacedThisTurn;
-            int diceCount = pending ? lastDiceCount : run.Dice.Count;
-
-            _turn.text = $"回合 {turnNumber:00}/{run.Settings.TurnsPerRun}    轮 {roundNumber}/{run.Settings.RoundsPerRun}";
-
-            _score.text = $"分数 {run.State.TotalScore} / {run.State.TargetScore}";
-
-            int remaining = run.State.Faces[(int)face].EmptyCount;
-            _region.text = $"区域 {face} · 剩 {remaining} 格 · 重掷 {run.RerollsLeft} · 已放 {placed}/{diceCount}";
-
-            float ratio = run.State.TargetScore > 0
-                ? Mathf.Clamp01((float)run.State.TotalScore / run.State.TargetScore)
-                : 0f;
-            _barFill.sizeDelta = new Vector2(BarWidth * ratio, 0f);
-        }
-
-        public void SetHint(string text)
-        {
-            if (_lastHint == text) return;
-            _lastHint = text;
-            _hint.text = text;
-        }
-
-        public void SetMessage(string text)
-        {
-            if (_lastMessage == text) return;
-            _lastMessage = text;
-            _message.text = text;
-        }
-
-        /// <summary>右下角事件日志，保留最近 3 条。</summary>
-        public void PushLog(string line)        {
-            _logLines[0] = _logLines[1];
-            _logLines[1] = _logLines[2];
-            _logLines[2] = line;
-
-            var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < _logLines.Length; i++)
+            if (currentRun != run)
             {
-                if (string.IsNullOrEmpty(_logLines[i])) continue;
-                if (sb.Length > 0) sb.Append('\n');
-                sb.Append(_logLines[i]);
+                currentRun = run;
+                CloseHelp();
+                instructions.text =
+                    $"每回合按顺序放下 {run.Settings.DicePerTurn} 栋建筑。首栋落地前\n" +
+                    $"按 R 可整组重掷 {run.Settings.RerollsPerTurn} 次。铺满并达标即获胜。\n\n" +
+                    $"同类贴边 +{run.Scoring.EdgeSamePoints}  ·  异类斜角 +{run.Scoring.DiagDiffPoints}\n" +
+                    $"逐栋累计，跨面也算。每 {TowerRun.CardChoiceInterval} 回合选牌。\n\n" +
+                    "拖动星球旋转，滚轮缩放，N 查看展开图。\n按 Esc 取消拖动，空格加速计分。";
             }
-            _log.text = sb.ToString();
+            if (pending || run.IsFinished || run.HasPendingCardChoice) CloseHelp();
+            int number = Mathf.Clamp(run.State.TurnIndex + (pending ? 0 : 1),1,run.Settings.TurnsPerRun);
+            int face = (int)(pending ? lastFace : run.CurrentFace);
+            score.text = run.State.TotalScore.ToString();
+            target.text = $"目标  {run.State.TargetScore}";
+            turn.text = $"回合  {number:00} / {run.Settings.TurnsPerRun}";
+            region.text = $"{Faces[face]}  ·  余 {run.State.Faces[face].EmptyCount} 格";
+            float ratio = run.State.TargetScore > 0 ? Mathf.Clamp01((float)run.State.TotalScore / run.State.TargetScore) : 0;
+            bar.sizeDelta = new Vector2(BarWidth * ratio,8);
         }
 
-        public void ClearLog()
+        public void SetHint(string value)
         {
-            for (int i = 0; i < _logLines.Length; i++) _logLines[i] = null;
-            _log.text = string.Empty;
+            if (actionText == value) return;
+            actionText = value;
+            UpdateStrip();
+        }
+
+        public void SetMessage(string value)
+        {
+            if (notice == value) return;
+            notice = value;
+            UpdateStrip();
+        }
+
+        private void UpdateStrip()
+        {
+            bool showNotice = !string.IsNullOrEmpty(notice) && actionText == PlacementHint;
+            hint.text = showNotice ? notice : actionText;
+            hint.color = showNotice || actionText.StartsWith("预览") ? UiFactory.Gold : UiFactory.Paper;
+            strip.gameObject.SetActive(hint.text.Length > 0);
+            float width = Mathf.Clamp(hint.preferredWidth + 42,240,900);
+            strip.sizeDelta = new Vector2(width,44);
+            strip.sizeDelta = new Vector2(width,Mathf.Max(44,hint.preferredHeight + 14));
         }
     }
 }

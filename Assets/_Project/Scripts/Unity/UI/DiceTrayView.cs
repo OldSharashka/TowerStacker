@@ -6,26 +6,23 @@ using UnityEngine.UI;
 
 namespace Tower.Unity.View
 {
-    /// <summary>
-    /// 底部骰子托盘：3 个骰位 + 重掷按钮 + 区域标题。
-    /// 只负责「长什么样、鼠标点到了谁」，不参与任何规则判断。
-    /// 文字只用数字和 ASCII：白盒默认字体没有中文字形，中文说明留在 HUD 里。
-    /// </summary>
+    /// <summary>图标、命中框及非法松手的回弹位置均使用同一个槽位。</summary>
     public sealed class DiceTrayView : MonoBehaviour
     {
         private const int SlotCount = 3;
-        private const float PanelWidth = 220f;
-        private const float PanelHeight = 148f;
-        private const float BottomMargin = 28f;
+        private const float ButtonWidth = 112f;
+        private const float ButtonX = Pad + SlotCount * (SlotSize + SlotGap) + 6f;
+        private const float PanelWidth = ButtonX + ButtonWidth + Pad;
+        private const float PanelHeight = SlotSize + 2f * Pad;
+        private const float BottomMargin = 18f;
         internal const float TopOffset = BottomMargin + PanelHeight;
-        private const float SlotSize = 60f;
-        private const float SlotGap = 8f;
-        private const float Pad = 12f;
+        private const float SlotSize = 76f;
+        private const float SlotGap = 12f;
+        private const float Pad = 14f;
 
         private RectTransform _panel;
-        private TextMeshProUGUI _header;
         private Button _rerollButton;
-        private TextMeshProUGUI _rerollLabel;
+        private Text _rerollLabel;
 
         private readonly RectTransform[] _slots = new RectTransform[SlotCount];
         private readonly Image[] _bodies = new Image[SlotCount];
@@ -37,16 +34,13 @@ namespace Tower.Unity.View
         /// <summary>点「重掷」按钮。选哪几颗由 GameLoop 传给逻辑层。</summary>
         public event Action RerollClicked;
 
-        private static readonly Color PanelColor = new Color(0.08f, 0.09f, 0.12f, 0.92f);
-        private static readonly Color BodyCurrent = new Color(0.93f, 0.94f, 0.97f);
-        private static readonly Color BodyPending = new Color(0.34f, 0.37f, 0.44f);
-        private static readonly Color BodyUsed = new Color(0.17f, 0.18f, 0.22f);
-        private static readonly Color TextDark = new Color(0.08f, 0.09f, 0.12f);
-        private static readonly Color TextLight = new Color(0.84f, 0.86f, 0.90f);
-        private static readonly Color TextDim = new Color(0.40f, 0.42f, 0.47f);
-        private static readonly Color BorderCurrent = new Color(1f, 1f, 1f, 0.55f);
-        private static readonly Color BorderNone = new Color(0f, 0f, 0f, 0f);
-        private static readonly Color ButtonColor = new Color(0.22f, 0.24f, 0.31f);
+        private static readonly Color BodyCurrent = UiFactory.Paper;
+        private static readonly Color BodyPending = new Color32(97,139,154,255);
+        private static readonly Color BodyUsed = UiFactory.Slate;
+        private static readonly Color TextDark = UiFactory.Navy;
+        private static readonly Color TextDim = UiFactory.Muted;
+        private static readonly Color BorderCurrent = UiFactory.Gold;
+        private static readonly Color BorderNone = Color.clear;
 
         public static DiceTrayView Create(Transform canvasRoot, Func<int, Sprite> buildingIcon = null)
         {
@@ -69,15 +63,7 @@ namespace Tower.Unity.View
             _panel.anchoredPosition = new Vector2(0f, BottomMargin);
             _panel.sizeDelta = new Vector2(PanelWidth, PanelHeight);
 
-            Image background = UiFactory.CreateImage(_panel, "Bg", PanelColor, true);
-            background.raycastTarget = true;
-
-            RectTransform headerRect = UiFactory.CreateRect(
-                _panel, "Header",
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, -8f), new Vector2(-2f * Pad, 22f));
-            _header = UiFactory.CreateText(headerRect, "Label", "FRONT", 15f, TextLight,
-                TextAlignmentOptions.Left);
+            UiFactory.Rounded(_panel,"Bg",UiFactory.Navy).raycastTarget = true;
 
             for (int i = 0; i < SlotCount; i++)
             {
@@ -85,16 +71,16 @@ namespace Tower.Unity.View
                 RectTransform slot = UiFactory.CreateRect(
                     _panel, $"Die{i}",
                     new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
-                    new Vector2(x, -38f), new Vector2(SlotSize, SlotSize));
+                    new Vector2(x, -Pad), new Vector2(SlotSize, SlotSize));
                 _slots[i] = slot;
 
                 // 描边：比骰位大 3px 的底图，只露出一圈边
-                Image border = UiFactory.CreateImage(slot, "Border", BorderNone, false);
+                Image border = UiFactory.Rounded(slot, "Border", BorderNone);
                 border.rectTransform.offsetMin = new Vector2(-3f, -3f);
                 border.rectTransform.offsetMax = new Vector2(3f, 3f);
                 _borders[i] = border;
 
-                Image body = UiFactory.CreateImage(slot, "Body", BodyPending, false);
+                Image body = UiFactory.Rounded(slot, "Body", BodyPending);
                 _bodies[i] = body;
                 if (_buildingIcon != null) _icons[i] = UiFactory.CreateBuildingIcon(slot);
 
@@ -106,27 +92,26 @@ namespace Tower.Unity.View
             RectTransform buttonRect = UiFactory.CreateRect(
                 _panel, "Reroll",
                 new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f),
-                new Vector2(Pad, Pad), new Vector2(PanelWidth - 2f * Pad, 32f));
+                new Vector2(ButtonX, Pad), new Vector2(ButtonWidth, SlotSize));
 
-            Image buttonBackground = UiFactory.CreateImage(buttonRect, "Bg", ButtonColor, true);
+            Image buttonBackground = UiFactory.Rounded(buttonRect, "Bg", UiFactory.Slate);
             buttonBackground.raycastTarget = true;
 
             _rerollButton = buttonRect.gameObject.AddComponent<Button>();
             _rerollButton.targetGraphic = buttonBackground;
+            var colors = _rerollButton.colors;
+            colors.highlightedColor = new Color(1.25f, 1.25f, 1.25f);
+            colors.pressedColor = new Color(.75f, .75f, .75f);
+            _rerollButton.colors = colors;
             _rerollButton.onClick.AddListener(() => RerollClicked?.Invoke());
 
-            _rerollLabel = UiFactory.CreateText(buttonRect, "Label", "REROLL (1)", 15f, TextLight,
-                TextAlignmentOptions.Center);
+            _rerollLabel = UiFactory.CreateLabel(buttonRect,"Label","重掷",UiFactory.BodySize,
+                UiFactory.Mint,TextAnchor.MiddleCenter, Vector2.zero,buttonRect.sizeDelta);
         }
 
-        /// <summary>按当前局状态刷新三个骰位与按钮。</summary>
         public void Refresh(TowerRun run)
         {
-            if (run == null || _header == null) return;
-
-            int turnNumber = Mathf.Clamp(run.State.TurnIndex + 1, 1, run.Settings.TurnsPerRun);
-            _header.text = $"{run.CurrentFace.ToString().ToUpperInvariant()}   TURN {turnNumber}/{run.Settings.TurnsPerRun}";
-
+            if (run == null) return;
             bool placing = run.Phase == TurnPhase.Placing;
             int current = run.PlacedThisTurn;
 
@@ -154,10 +139,11 @@ namespace Tower.Unity.View
                 _borders[i].color = isCurrent ? BorderCurrent : BorderNone;
             }
 
-            bool canReroll = placing && current == 0 && run.RerollsLeft > 0;
+            bool canReroll = placing && !run.HasPendingCardChoice && current == 0 && run.RerollsLeft > 0;
             _rerollButton.interactable = canReroll;
-            _rerollLabel.color = canReroll ? TextLight : TextDim;
-            _rerollLabel.text = $"REROLL ({run.RerollsLeft})";
+            _rerollLabel.color = canReroll ? UiFactory.Mint : TextDim;
+            _rerollLabel.text = canReroll ? $"重掷 ×{run.RerollsLeft}\n[ R ]" :
+                run.RerollsLeft == 0 ? "已重掷" : "已锁定";
         }
 
         /// <summary>鼠标下的骰位下标，-1 = 不在任何骰位上。</summary>
@@ -185,7 +171,7 @@ namespace Tower.Unity.View
         public Vector2 SlotScreenPosition(int index)
         {
             if (index < 0 || index >= _slots.Length || _slots[index] == null) return Vector2.zero;
-            return RectTransformUtility.WorldToScreenPoint(null, _slots[index].position);
+            return RectTransformUtility.WorldToScreenPoint(null, _slots[index].TransformPoint(_slots[index].rect.center));
         }
     }
 }

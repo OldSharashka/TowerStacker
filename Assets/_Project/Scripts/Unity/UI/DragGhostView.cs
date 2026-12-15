@@ -18,12 +18,18 @@ namespace Tower.Unity.View
         private Image _icon;
         private TextMeshProUGUI _value;
 
+        private RectTransform _badge;
+        private Image _badgeBody;
+        private RectTransform _shortStroke;
+        private RectTransform _longStroke;
+        private float _successTime;
+        private Vector2 _pointer;
         private bool _flying;
         private Vector2 _flyFrom;
         private Vector2 _flyTo;
         private float _flyElapsed;
 
-        private static readonly Color ValidBody = new Color(0.95f, 0.96f, 0.98f, 0.96f);
+        private static readonly Color ValidBody = UiFactory.Paper;
         private static readonly Color InvalidBody = new Color(0.86f, 0.30f, 0.28f, 0.85f);
         private static readonly Color TextDark = new Color(0.08f, 0.09f, 0.12f);
         private static readonly Color TextLight = new Color(0.98f, 0.98f, 1f, 0.95f);
@@ -46,18 +52,56 @@ namespace Tower.Unity.View
             _rect.pivot = new Vector2(0.5f, 0.5f);
             _rect.sizeDelta = new Vector2(76f, 76f);
 
-            _body = UiFactory.CreateImage(transform, "Body", ValidBody, false);
+            _body = UiFactory.Rounded(transform, "Body", ValidBody);
             _icon = UiFactory.CreateBuildingIcon(transform);
             _value = UiFactory.CreateText(transform, "Value", "1", 44f, TextDark, TextAlignmentOptions.Center);
             _value.fontStyle = FontStyles.Bold;
 
+            _badgeBody = UiFactory.Rounded(transform, "Drop status", InvalidBody);
+            _badge = _badgeBody.rectTransform;
+            _badge.anchorMin = _badge.anchorMax = new Vector2(.5f, .5f);
+            _badge.sizeDelta = new Vector2(36f, 36f);
+            _shortStroke = Stroke();
+            _longStroke = Stroke();
+
             gameObject.SetActive(false);
+        }
+
+        private RectTransform Stroke()
+        {
+            var rect = UiFactory.CreateImage(_badge, "Stroke", Color.white).rectTransform;
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+            return rect;
+        }
+
+        private void SetBadge(bool success)
+        {
+            _badgeBody.color = success ? new Color32(28, 149, 110, 255) : new Color32(218, 65, 60, 255);
+            _badge.anchoredPosition = success ? Vector2.zero : new Vector2(28, 28);
+            _shortStroke.sizeDelta = new Vector2(success ? 12 : 24, 4);
+            _shortStroke.anchoredPosition = success ? new Vector2(-6, -2) : Vector2.zero;
+            _shortStroke.localRotation = Quaternion.Euler(0, 0, -45);
+            _longStroke.sizeDelta = new Vector2(success ? 20 : 24, 4);
+            _longStroke.anchoredPosition = success ? new Vector2(4, 1) : Vector2.zero;
+            _longStroke.localRotation = Quaternion.Euler(0, 0, 45);
+            _badge.gameObject.SetActive(true);
+        }
+
+        public void ShowZeroSuccess()
+        {
+            _body.enabled = _value.enabled = _icon.enabled = false;
+            transform.localScale = Vector3.one;
+            MoveToScreenPoint(_pointer);
+            SetBadge(true);
+            _successTime = .34f;
         }
 
         public void Show(int value, Sprite icon = null)
         {
             _flying = false;
             gameObject.SetActive(true);
+            _successTime = 0f;
+            _body.enabled = true;
             _value.text = value.ToString();
             _icon.sprite = icon;
             _icon.enabled = icon != null;
@@ -71,7 +115,17 @@ namespace Tower.Unity.View
         public void SetPosition(Vector2 screenPosition)
         {
             if (_flying) return;
+            _pointer = screenPosition;
             MoveToScreenPoint(screenPosition);
+        }
+
+        // Near the limb the entire projected lot can be narrower than the icon.
+        // Keep the cursor on the true pick point and park the icon toward the ocean.
+        public void ShowAtTarget(Vector2 point, Vector2 centre, float facing)
+        {
+            float shift = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.43f, .69f, facing));
+            transform.localScale = Vector3.one * Mathf.Lerp(.68f, .52f, shift);
+            MoveToScreenPoint(point + (centre - point).normalized * (shift * Screen.height * .078f));
         }
 
         private void MoveToScreenPoint(Vector2 screenPosition)
@@ -91,6 +145,9 @@ namespace Tower.Unity.View
 
         public void SetValid(bool valid)
         {
+            transform.localScale = Vector3.one * .85f;
+            if (valid) _badge.gameObject.SetActive(false);
+            else if (!_badge.gameObject.activeSelf) SetBadge(false);
             _body.color = valid ? ValidBody : InvalidBody;
             _value.color = valid ? TextDark : TextLight;
         }
@@ -112,6 +169,12 @@ namespace Tower.Unity.View
 
         private void Update()
         {
+            if (_successTime > 0f)
+            {
+                _successTime -= Time.unscaledDeltaTime;
+                if (_successTime <= 0f) Hide();
+                return;
+            }
             if (!_flying) return;
 
             _flyElapsed += Time.unscaledDeltaTime;

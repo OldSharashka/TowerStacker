@@ -48,7 +48,7 @@ namespace Tower.Unity.View
 
             var topRight = Vector2.one;
             settingsButton = MakeButton(root, "Settings Button", "设置", topRight, new Vector2(-84, -49),
-                new Vector2(120, 50), PanelColor, Ink, openSettings);
+                new Vector2(120, 50), UiFactory.Navy, UiFactory.Paper, openSettings);
 
             settingsScreen = CreateLayer(root, "Settings Screen");
             UiFactory.CreateImage(settingsScreen, "Backdrop", new Color(.012f, .023f, .07f, .70f), true);
@@ -151,7 +151,8 @@ namespace Tower.Unity.View
             Vector2 position, Vector2 size, Color fill, Color textColor, UnityAction action)
         {
             var rect = Place(parent, name, anchor, position, size);
-            var image = UiFactory.CreateImage(rect, "Background", Color.white, true);
+            var image = UiFactory.Rounded(rect, "Background", Color.white);
+            image.raycastTarget = true;
             var button = rect.gameObject.AddComponent<Button>();
             button.targetGraphic = image;
             var colors = button.colors;
@@ -161,7 +162,7 @@ namespace Tower.Unity.View
             colors.selectedColor = Color.Lerp(fill, Color.white, .10f);
             button.colors = colors;
             button.onClick.AddListener(action);
-            AddLabel(rect, label, 27, textColor).fontStyle = FontStyle.Bold;
+            AddLabel(rect, label, name == "Settings Button" ? UiFactory.ButtonSize : 27, textColor).fontStyle = FontStyle.Bold;
             return button;
         }
 

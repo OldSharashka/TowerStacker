@@ -14,7 +14,6 @@ namespace Tower.Unity.View
         internal static readonly Color Gold = new Color32(228, 187, 122, 255);
         internal static readonly Color Night = new Color32(25, 34, 58, 250);
 
-        private static Sprite _roundedSprite;
         private RectTransform _face;
         private RectTransform _details;
         private Text _name;
@@ -168,40 +167,8 @@ namespace Tower.Unity.View
             return label;
         }
 
-        internal static Image Rounded(Transform parent, string name, Color color)
-        {
-            Image image = UiFactory.CreateImage(parent, name, color);
-            if (_roundedSprite == null)
-            {
-                const int size = 32;
-                const int radius = 9;
-                var pixels = new Color32[size * size];
-                for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = Mathf.Max(0f, Mathf.Abs(x + .5f - size * .5f) - (size * .5f - radius));
-                    float dy = Mathf.Max(0f, Mathf.Abs(y + .5f - size * .5f) - (size * .5f - radius));
-                    float alpha = Mathf.Clamp01(radius + .5f - Mathf.Sqrt(dx * dx + dy * dy));
-                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
-                }
-
-                var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
-                {
-                    name = "Rule Card Rounded Mask",
-                    wrapMode = TextureWrapMode.Clamp,
-                    hideFlags = HideFlags.HideAndDontSave
-                };
-                texture.SetPixels32(pixels);
-                texture.Apply(false, true);
-                _roundedSprite = Sprite.Create(texture, new Rect(0f, 0f, size, size), Center, 100f,
-                    0, SpriteMeshType.FullRect, Vector4.one * radius);
-                _roundedSprite.hideFlags = HideFlags.HideAndDontSave;
-            }
-
-            image.sprite = _roundedSprite;
-            image.type = Image.Type.Sliced;
-            return image;
-        }
+        internal static Image Rounded(Transform parent, string name, Color color) =>
+            UiFactory.Rounded(parent, name, color);
 
         private static Color KindColor(CardKind kind)
         {

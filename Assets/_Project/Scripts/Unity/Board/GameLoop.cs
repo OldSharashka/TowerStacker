@@ -47,9 +47,6 @@ namespace Tower.Unity.View
         [Tooltip("相邻格弹分间隔（文档 3.7.4 建议 0.05–0.15）")]
         [Range(0.03f, 0.2f)] public float popupInterval = 0.05f;
 
-        [Tooltip("按住空格 / 连点时把跳分与等待转场加速到这个倍率")]
-        [Range(1f, 6f)] public float accelerateMultiplier = 3f;
-
         private TowerRun _run;
         private BoardTopology _topology;
         private DiceTrayView _tray;
@@ -95,16 +92,11 @@ namespace Tower.Unity.View
         private int _dragScoreValue;
 
         private PendingKind _pendingKind;
-        /// <summary>还要等多久（按跳分时间计，加速时消耗得更快）。</summary>
+        /// <summary>跳分结束前剩余的等待时间。</summary>
         private float _pendingRemaining;
-
-        private float _accelerateUntil;
-        private int _accelerateClicks;
-        private float _lastAccelerateClick;
 
         // 等飘字期间，HUD 还应该显示刚打完的那一回合（Core 已经切到下一回合了）
         private FaceId _lastFace;
-        private int[] _lastDice = new int[0];
 
         private readonly List<Floating> _floatings = new List<Floating>();
         private string _message = string.Empty;
@@ -236,17 +228,14 @@ namespace Tower.Unity.View
             _audio?.StartRun();
             _pendingKind = PendingKind.None;
             _pendingRemaining = 0f;
-            _accelerateUntil = 0f;
-            _accelerateClicks = 0;
             _message = string.Empty;
 
             if (_result != null) _result.Hide();
             if (_cardChoice != null) _cardChoice.Hide();
             if (_hud != null)
             {
-                _hud.ClearLog();
+                _messageUntil = 0f;
                 _hud.SetMessage(string.Empty);
-                _hud.PushLog("新开一局");
             }
 
             _topology = BoardTopology.Build();
@@ -258,7 +247,7 @@ namespace Tower.Unity.View
             _run.RunFinished += OnRunFinished;
 
             if (Planet != null) Planet.ResetAll();
-            if (art != null) art.ResetArt();
+            if (art != null) art.ResetArt(Seed);
             _run.Start();
         }
 
@@ -282,6 +271,7 @@ namespace Tower.Unity.View
 
             if (open)
             {
+                _hud?.CloseHelp();
                 CancelPointer();
                 ClearHover();
                 _timeScaleBeforeSettings = Time.timeScale;
@@ -337,6 +327,8 @@ namespace Tower.Unity.View
             AnimateFloating(Time.deltaTime);
             UpdateHudText();
             UpdateCardChoice();
+            if (art != null)
+                art.UpdateRegionCue(Spin != null && Spin.IsTransitioning, _mode == PointerMode.Dragging);
         }
 
         /// <summary>转场结束后，如果这一回合该抽卡，就弹三选一（面板显示期间输入锁）。</summary>
@@ -371,19 +363,21 @@ namespace Tower.Unity.View
                    || (_run != null && _run.HasPendingCardChoice);
         }
 
+        private bool OverControls(Vector2 point) =>
+            _hud?.Contains(point) == true || _menu?.IsOverSettingsButton(point) == true ||
+            _cardBar?.Contains(point) == true;
+
         private void HandlePointer()
         {
             // 转场中、或"等飘字播完再进下一回合"的间隙：锁输入
             if (IsInputLocked())
             {
-                if (_pendingKind != PendingKind.None && Input.GetMouseButtonDown(0)) RegisterAccelerateClick();
                 if (_mode != PointerMode.None || _previewCell >= 0) CancelPointer();
                 return;
             }
 
             Vector2 mouse = Input.mousePosition;
-            if (_mode == PointerMode.None &&
-                (_menu?.IsOverSettingsButton(mouse) == true || _cardBar?.Contains(mouse) == true))
+            if (_mode == PointerMode.None && OverControls(mouse))
             {
                 ClearHover();
                 return;
@@ -478,7 +472,7 @@ namespace Tower.Unity.View
                     else
                     {
                         _mode = PointerMode.None;
-                        ShowMessage("只能拖当前这颗骰子（按骰序放置）");
+                        ShowMessage("请先拖动金框内的建筑");
                     }
                     break;
 
@@ -510,8 +504,12 @@ namespace Tower.Unity.View
 
             if (valid && cell >= 0)
             {
-                PlaceAt(cell);
-                if (_ghost != null) _ghost.Hide();
+                PlacementResult placed = PlaceAt(cell);
+                if (_ghost != null)
+                {
+                    if (placed != null && placed.Score.IsZero) _ghost.ShowZeroSuccess();
+                    else _ghost.Hide();
+                }
             }
             else
             {
@@ -568,7 +566,15 @@ namespace Tower.Unity.View
                 ClearHoverHighlight();
             }
 
-            if (_ghost != null) _ghost.SetValid(valid || cell < 0);
+            if (_ghost == null) return;
+            _ghost.SetValid(valid || cell < 0);
+            if (valid && art != null)
+            {
+                Vector3 normal = art.transform.TransformDirection(PlanetBuildingSurface.CellDirection(cell));
+                Vector3 eye = Cam.transform.position - art.transform.position;
+                _ghost.ShowAtTarget(mouse, Cam.WorldToScreenPoint(art.transform.position),
+                    Vector3.Dot(normal, eye.normalized));
+            }
         }
 
         private void RefreshDragScoring(int cell)
@@ -581,26 +587,20 @@ namespace Tower.Unity.View
             ScoringResult result = _run.PreviewPlacement(cell, includeCardActivations: true);
             _hoverScore = result.Total;
             _previewDetail = DescribeContributions(result);
-            if (art != null) art.ShowScoreSources(Cam, cell, result.Contributions);
+            if (art != null) art.ShowScoreSources(Cam, cell, result.Contributions, _topology);
             else if (Planet != null) Planet.ShowScoreSources(cell, result.Contributions);
             if (_cardBar != null) _cardBar.HighlightTriggeredCards(result.TriggeredCardIds);
         }
 
         private void OnApplicationFocus(bool focused)
         {
-            if (!focused && _mode == PointerMode.Dragging) CancelPointer();
+            if (!focused) CancelPointer();
         }
 
         /// <summary>没按鼠标时，鼠标悬停在可放置格上就给高亮 + 预览。</summary>
         private void UpdateMouseHover(Vector2 mouse)
         {
             if (_run.Phase != TurnPhase.Placing || _run.PlacedThisTurn >= _run.Dice.Count)
-            {
-                ClearHover();
-                return;
-            }
-
-            if (_tray != null && _tray.Contains(mouse))
             {
                 ClearHover();
                 return;
@@ -640,6 +640,7 @@ namespace Tower.Unity.View
         private void SetPreview(int cellId, Color color)
         {
             if (_previewCell == cellId) return;
+            if (art != null) art.PreviewCell(cellId);
 
             if (Planet != null)
             {
@@ -662,16 +663,14 @@ namespace Tower.Unity.View
 
             if (_previewCell < 0) return;
             _previewCell = -1;
+            if (art != null) art.ClearPreview();
             if (Planet != null) Planet.ClearPreview();
         }
 
         private void CancelPointer(bool playSound = false)
         {
-            if (_mode == PointerMode.Dragging)
-            {
-                if (playSound) _audio?.PlayGame(TowerAudioCue.BuildingCancel);
-                if (_ghost != null) _ghost.Hide();
-            }
+            if (_mode == PointerMode.Dragging && playSound) _audio?.PlayGame(TowerAudioCue.BuildingCancel);
+            if (_ghost != null) _ghost.Hide();
 
             ResetPointerState();
             ClearHoverHighlight();
@@ -690,15 +689,16 @@ namespace Tower.Unity.View
         // 落子 / 重掷
         // ------------------------------------------------------------------
 
-        private void PlaceAt(int cellId)
+        private PlacementResult PlaceAt(int cellId)
         {
             try
             {
-                _run.Place(cellId);
+                return _run.Place(cellId);
             }
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
             {
                 ShowMessage(ex.Message);
+                return null;
             }
         }
 
@@ -753,7 +753,7 @@ namespace Tower.Unity.View
             if (_hud == null || _run == null) return;
 
             bool pending = _pendingKind != PendingKind.None;
-            _hud.Refresh(_run, pending, _lastFace, _lastDice.Length);
+            _hud.Refresh(_run, pending, _lastFace);
         }
 
         /// <summary>底部提示行：拖拽预览 / 悬停预览 / 等待转场 / 空闲。</summary>
@@ -763,32 +763,24 @@ namespace Tower.Unity.View
 
             if (_run.HasPendingCardChoice)
             {
-                _hud.SetHint("选择一张卡（三选一）");
+                _hud.SetHint(string.Empty);
                 _hud.SetMessage(string.Empty);
                 return;
             }
 
             string hint;
             string detail = string.IsNullOrEmpty(_previewDetail) ? string.Empty : $"（{_previewDetail}）";
-            if (_pendingKind == PendingKind.Settle)
+            if (_pendingKind != PendingKind.None || _run.Phase == TurnPhase.RunEnded)
             {
-                hint = "得分播放中 · 空格/连点加速";
-            }
-            else if (_pendingKind == PendingKind.NextTurn)
-            {
-                hint = "得分播放中 · 空格/连点加速 → 下一回合";
-            }
-            else if (_run.Phase == TurnPhase.RunEnded)
-            {
-                hint = $"本局结束：{_run.State.TotalScore} / {_run.State.TargetScore}";
+                hint = string.Empty;
             }
             else if (_mode == PointerMode.Dragging)
             {
-                hint = _hoverValid ? $"预览：放到这里 +{_hoverScore}{detail}" : "这里不能放（空格 · 当前区域）";
+                hint = _hoverValid ? $"预览  +{_hoverScore}{detail}" : "请移到高亮面内的空格";
             }
             else if (_hoverValid)
             {
-                hint = $"预览：放到这里 +{_hoverScore}{detail}";
+                hint = $"预览  +{_hoverScore}{detail}";
             }
             else
             {
@@ -842,8 +834,8 @@ namespace Tower.Unity.View
 
         private static string RuleLabel(string ruleId)
         {
-            if (ruleId == Scorer.RuleOrthoSame) return "边同数";
-            if (ruleId == Scorer.RuleDiagDiff) return "角异数";
+            if (ruleId == Scorer.RuleOrthoSame) return "同类贴边";
+            if (ruleId == Scorer.RuleDiagDiff) return "异类斜角";
             if (ruleId != null && ruleId.StartsWith("C.", StringComparison.Ordinal))
                 return CardCatalog.Find(ruleId.Substring(2))?.Name ?? "卡牌";
             return "卡牌";
@@ -857,7 +849,7 @@ namespace Tower.Unity.View
         /// <summary>从屏幕坐标拾取格子。显式传坐标，方便用固定点做自测。</summary>
         private int PickCell(Vector2 screenPosition)
         {
-            if (Cam == null) return -1;
+            if (Cam == null || _tray?.Contains(screenPosition) == true || OverControls(screenPosition)) return -1;
 
             Ray ray = Cam.ScreenPointToRay(screenPosition);
             if (art != null) return art.Pick(ray);
@@ -909,23 +901,19 @@ namespace Tower.Unity.View
             if (_run == null || _run.Phase == TurnPhase.RunEnded) return;
 
             if (Planet != null) Planet.HighlightRegion(_run.CurrentFace);
-            if (art != null) art.HighlightRegion(_run.CurrentFace);
+            if (art != null) art.HighlightRegion(_run.CurrentFace, _run.State.Faces[(int)_run.CurrentFace]);
             if (Spin != null) Spin.FocusFace(_run.CurrentFace, Cam);
 
             if (_run.State.TurnIndex > 0)
                 _audio?.PlayGame(TowerAudioCue.TurnTransition);
 
             RefreshTray();
-            ShowMessage($"第 {_run.State.TurnIndex + 1} 回合 · {_run.CurrentFace} 区域");
-            if (_hud != null) _hud.PushLog($"第 {_run.State.TurnIndex + 1} 回合 · {_run.CurrentFace}");
         }
 
         private void OnPlaced(PlacementResult result)
         {
             // 先记下这一回合的画面信息：飘字播完之前，HUD 还停在它上面
             _lastFace = _run.CurrentFace;
-            _lastDice = new int[_run.Dice.Count];
-            for (int i = 0; i < _lastDice.Length; i++) _lastDice[i] = _run.Dice[i];
 
             if (Planet != null)
             {
@@ -936,10 +924,6 @@ namespace Tower.Unity.View
             _audio?.PlayGame(TowerAudioCue.BuildingPlace);
             if (art != null) art.Place(result);
             RefreshTray();
-            if (_hud != null)
-            {
-                _hud.PushLog($"落子 {result.Value} → +{result.Score}");
-            }
             // 逐个邻居跳出得分：顺序由 Core 给出（固定），间隔 0.05s
             // 注意：不在落子格上再弹「本手合计」——那一格本身不产分，弹了会被读成“这格也加分”。
             float delay = 0f;
@@ -984,7 +968,7 @@ namespace Tower.Unity.View
 
             if (_cardChoice != null) _cardChoice.Hide();
             if (Planet != null) Planet.HighlightRegion(null);
-            if (art != null) art.HighlightRegion(null);
+            if (art != null) art.HideRegion();
             RefreshTray();
 
             BigInteger bestScore = 0;
@@ -1004,18 +988,13 @@ namespace Tower.Unity.View
                 _result.Show(_run.State.TotalScore, _run.State.TargetScore, _run.IsSuccess, bestScore, bestTurn);
             }
 
-            if (_hud != null)
-            {
-                _hud.PushLog($"结算 {_run.State.TotalScore}/{_run.State.TargetScore} · {(_run.IsSuccess ? "达标" : "未达标")}");
-            }
         }
 
         private void TickPendingTurn()
         {
             if (_pendingKind == PendingKind.None) return;
 
-            // 用「跳分时间」倒计时：按住空格/连点时按倍率消耗，飘字与等待一起加速。
-            _pendingRemaining -= Time.unscaledDeltaTime * CurrentSpeed;
+            _pendingRemaining -= Time.unscaledDeltaTime;
             if (_pendingRemaining > 0f) return;
 
             PendingKind kind = _pendingKind;
@@ -1023,32 +1002,6 @@ namespace Tower.Unity.View
 
             if (kind == PendingKind.NextTurn) BeginTurnVisuals();
             else ApplyRunEnd();
-        }
-
-        /// <summary>跳分播放速度：按住空格，或刚刚连点过。</summary>
-        private float CurrentSpeed
-        {
-            get
-            {
-                if (_accelerateUntil > Time.unscaledTime) return accelerateMultiplier;
-                if (Input.GetKey(KeyCode.Space)) return accelerateMultiplier;
-                return 1f;
-            }
-        }
-
-        /// <summary>等待转场时的连点加速：0.5s 内点 3 下，加速 1.5s。</summary>
-        private void RegisterAccelerateClick()
-        {
-            float now = Time.unscaledTime;
-            if (now - _lastAccelerateClick > 0.5f) _accelerateClicks = 0;
-            _lastAccelerateClick = now;
-            _accelerateClicks++;
-
-            if (_accelerateClicks >= 3)
-            {
-                _accelerateUntil = now + 1.5f;
-                _accelerateClicks = 0;
-            }
         }
 
         // ------------------------------------------------------------------
@@ -1099,7 +1052,6 @@ namespace Tower.Unity.View
 
             Debug.Log("[Tower] CSV 已导出：" + path);
             ShowMessage("CSV 已导出：" + System.IO.Path.GetFileName(path), 6f);
-            if (_hud != null) _hud.PushLog("导出 CSV");
         }
 
         private void OnDebugNewSeed() => RestartNewSeed();
@@ -1189,7 +1141,7 @@ namespace Tower.Unity.View
             for (int i = _floatings.Count - 1; i >= 0; i--)
             {
                 Floating f = _floatings[i];
-                f.Age += dt * CurrentSpeed;
+                f.Age += dt;
 
                 if (f.Age < f.Delay) continue;
 

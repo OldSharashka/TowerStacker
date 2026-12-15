@@ -6,11 +6,57 @@ using UnityEngine.UI;
 namespace Tower.Unity.View
 {
     /// <summary>
-    /// 白盒期用代码搭 uGUI，省得手摆场景、也方便随时改布局。
+    /// 对局 HUD、托盘、菜单与卡牌共享的 uGUI 控件和色板。
     /// 画布用 Screen Space - Overlay + 1920×1080 基准，和文档 3.1 的分辨率一致。
     /// </summary>
     internal static class UiFactory
     {
+        internal static readonly Color Navy = new Color32(19,44,66,244);
+        internal static readonly Color Slate = new Color32(33,70,91,255);
+        internal static readonly Color Paper = new Color32(245,242,232,255);
+        internal static readonly Color Muted = new Color32(171,199,211,255);
+        internal static readonly Color Gold = new Color32(245,199,107,255);
+        internal static readonly Color Mint = new Color32(121,205,196,255);
+        internal const int BodySize = 21;
+        internal const int ButtonSize = 23;
+        internal const float Margin = 24f;
+        private static Sprite _roundedSprite;
+
+        internal static Image Rounded(Transform parent, string name, Color color)
+        {
+            Image image = UiFactory.CreateImage(parent, name, color);
+            if (_roundedSprite == null)
+            {
+                const int size = 32;
+                const int radius = 9;
+                var pixels = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = Mathf.Max(0f, Mathf.Abs(x + .5f - size * .5f) - (size * .5f - radius));
+                    float dy = Mathf.Max(0f, Mathf.Abs(y + .5f - size * .5f) - (size * .5f - radius));
+                    float alpha = Mathf.Clamp01(radius + .5f - Mathf.Sqrt(dx * dx + dy * dy));
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(alpha * 255f));
+                }
+
+                var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+                {
+                    name = "Rounded UI Mask",
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                texture.SetPixels32(pixels);
+                texture.Apply(false, true);
+                _roundedSprite = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(.5f,.5f), 100f,
+                    0, SpriteMeshType.FullRect, Vector4.one * radius);
+                _roundedSprite.hideFlags = HideFlags.HideAndDontSave;
+            }
+
+            image.sprite = _roundedSprite;
+            image.type = Image.Type.Sliced;
+            return image;
+        }
+
         public static RectTransform EnsureUiRoot()
         {
             var canvas = Object.FindObjectOfType<Canvas>();

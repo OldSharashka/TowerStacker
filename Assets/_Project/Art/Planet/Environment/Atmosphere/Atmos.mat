@@ -98,8 +98,8 @@ Material:
     - _AlphaToMask: 0
     - _Blend: 0
     - _BlendModePreserveSpecular: 1
-    - _BorderBrightness: 18.9
-    - _Brightness: 8
+    - _BorderBrightness: 7.2
+    - _Brightness: 4.2
     - _BumpScale: 1
     - _ClearCoatMask: 0
     - _ClearCoatSmoothness: 0
@@ -137,7 +137,7 @@ Material:
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _Color: {r: 0.3764706, g: 0.43529412, b: 0.40293038, a: 1}
-    - _Color2: {r: 0, g: 0.31063038, b: 0.8490566, a: 0}
+    - _Color2: {r: 0.04, g: 0.44, b: 0.59, a: 0}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _SpecColor: {r: 0.19999996, g: 0.19999996, b: 0.19999996, a: 1}
   m_BuildTextureStacks: []

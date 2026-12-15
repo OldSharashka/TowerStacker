@@ -172,14 +172,19 @@ Shader "Tower/Building Score Uplight"
 
                 float3 cameraOS = TransformWorldToObject(GetCameraPositionWS());
                 float3 radial = normalize(input.positionOS);
-                half visible = smoothstep(0, 0.06, dot(radial, normalize(cameraOS)) -
+                half visible = smoothstep(0.02, 0.22, dot(radial, normalize(cameraOS)) -
                     _ScorePlanetRadius / max(length(cameraOS), 0.001));
 
                 float rise = input.uv.y;
                 half baseFade = smoothstep(0, 0.18, rise);
-                half topFade = 1 - smoothstep(0.53, 1, rise);
+                half topFade = 1 - smoothstep(0.32, 0.91, rise);
+                // Fade the sides seen edge-on instead of projecting a hard wedge into the sky.
+                float3 area = cross(ddx(input.positionOS), ddy(input.positionOS));
+                float3 normalOS = area * rsqrt(max(1e-24, dot(area, area)));
+                half facing = abs(dot(normalOS, normalize(cameraOS - input.positionOS)));
+                visible *= smoothstep(0.02, 0.38, facing);
                 half shafts = 0.5 + 0.5 * cos(input.uv.x * 8 * TWO_PI);
-                half strength = baseFade * topFade * lerp(0.23, 0.60, shafts * shafts) * visible * depthFade;
+                half strength = baseFade * topFade * lerp(0.16, 0.40, shafts * shafts) * visible * depthFade;
                 half3 gold = lerp(half3(1, 0.64, 0.06), half3(1, 0.79, 0.22), rise);
                 return half4(gold * strength, strength * 0.72);
             }

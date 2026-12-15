@@ -7,6 +7,12 @@ namespace Tower.Unity.View
     internal sealed class PlacementFaceGlass
     {
         private static readonly int RadiusId = Shader.PropertyToID("_SurfaceRadius");
+        private static readonly int CellsId = Shader.PropertyToID("_OpenRows");
+        private static readonly int CueId = Shader.PropertyToID("_FaceCue");
+        private readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
+        private readonly MeshRenderer renderer;
+        private Vector4 cue;
+        private FaceState activeCells;
         private readonly GameObject root;
         private readonly Mesh mesh;
 
@@ -18,18 +24,18 @@ namespace Tower.Unity.View
 
             mesh = CreateSurface(radius);
             root.GetComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = root.GetComponent<MeshRenderer>();
+            renderer = root.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
-            var properties = new MaterialPropertyBlock();
             properties.SetFloat(RadiusId, radius);
             renderer.SetPropertyBlock(properties);
             root.SetActive(false);
         }
 
-        public void SetFace(FaceId? face)
+        public void SetFace(FaceId? face, FaceState cells)
         {
+            activeCells = cells;
             root.SetActive(face.HasValue);
             if (!face.HasValue) return;
 
@@ -37,6 +43,45 @@ namespace Tower.Unity.View
             var normal = new Vector3(frame.Normal.X, frame.Normal.Y, frame.Normal.Z);
             var up = new Vector3(frame.Up.X, frame.Up.Y, frame.Up.Z);
             root.transform.localRotation = Quaternion.LookRotation(normal, up);
+            // Scaled timestamps let the effect pause with the settings menu.
+            // x: reveal, y: arrival, z: departure, w: dragging.
+            cue = new Vector4(Time.time, -1f, -1f, 0f);
+            RefreshCells(false);
+        }
+
+        public void RefreshCells(bool turnCompleted)
+        {
+            if (activeCells == null) return;
+            // Three 3-bit row masks, plus the count. Source is the same board used for picking.
+            Vector4 rows = Vector4.zero;
+            for (int i = 0; i < FaceState.CellCount; i++)
+                if (activeCells.IsEmpty(i))
+                    rows[i / 3] += 1 << (i % 3);
+            rows.w = activeCells.EmptyCount;
+            if (turnCompleted) cue.z = Time.time;
+            properties.SetVector(CellsId, rows);
+            ApplyCue();
+        }
+
+        public void UpdateCue(bool rotating, bool dragging)
+        {
+            if (activeCells == null) return;
+            if (cue.z >= 0f && Time.time - cue.z >= .18f)
+            {
+                SetFace(null, null);
+                return;
+            }
+            float drag = dragging ? 1f : 0f;
+            if (!rotating && cue.y < 0f) cue.y = Time.time;
+            else if (cue.w == drag) return;
+            cue.w = drag;
+            ApplyCue();
+        }
+
+        private void ApplyCue()
+        {
+            properties.SetVector(CueId, cue);
+            renderer.SetPropertyBlock(properties);
         }
 
         public void Dispose() => Object.Destroy(mesh);
@@ -45,8 +90,8 @@ namespace Tower.Unity.View
         {
             const int divisions = 32;
             const int stride = divisions + 1;
-            const float panelLift = 1.060f;
-            const float bevelLift = 1.024f;
+            const float panelLift = 1.018f;
+            const float bevelLift = 1.012f;
             const float panelExtent = 0.955f;
             const float bevelInset = 0.038f;
             var vertices = new Vector3[stride * stride];
