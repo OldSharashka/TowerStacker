@@ -1,0 +1,243 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TowerStacker · 街区结构设计</title><style>
+*{box-sizing:border-box}body{background:#f4f2ea;color:#233d45;font:15px/1.55 'Microsoft YaHei',sans-serif;margin:0}main{max-width:1480px;padding:32px 3.2vw 40px;margin:auto}
+header,.bar,.switch,.key,.eyebrow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{font:bold 12px Arial,sans-serif;letter-spacing:.12em;color:#466760;padding-bottom:16px;border-bottom:1px solid #becac0}h1{margin:20px 0 3px;font-size:32px}p{margin:0}button{font:inherit;border:1px solid #acbbb4;border-radius:7px;padding:7px 15px;color:#344c52;background:transparent;cursor:pointer}button[aria-pressed=true]{background:#233d45;color:white;border-color:#233d45}.bar{margin:20px 0 0}.switch{gap:5px}.panel{padding:16px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{border:1px solid #d7dad0;background:#fffef8;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}h2{font-size:21px;line-height:1.3;margin:0}.eyebrow{padding:18px 20px 0}.badge{font-size:13px;font-weight:bold}.drawing{width:100%;display:flex;justify-content:center}svg{display:block;width:100%;height:auto}.caption{font-size:14px;margin:auto 20px 0;padding:12px 0 14px;border-top:1px solid #e0e2d8;color:#3c5758}.caption b{font-size:15px;color:#1a3741}.key,footer{font-size:13px;color:#526967}.key{padding:0 0 8px}.tip{margin-top:12px;border-radius:10px;background:#213e43;color:white;padding:16px 20px}.tip b{color:#ecce88}footer{margin-top:16px}a{color:inherit}
+@media(max-width:850px){.panel{grid-template-columns:1fr}.card{max-width:470px;width:100%;margin:auto}h1{font-size:24px}.bar{gap:12px}button{padding:7px 11px}.key{display:block}main{padding:18px}}
+.small{display:flex;justify-content:space-around;align-items:center;border-top:1px solid #e2e0d5;margin-top:18px;padding:6px 0}.small svg{width:min(27vw,154px);filter:grayscale(100%)}.hint{font-size:13px;color:#506462;text-align:center}</style>
+<main><header>TOWERSTACKER　 /　 ART　03.2 <span>街区结构研究　·　同尺度概念示意</span></header>
+<h1>一格之内，三种城市肌理</h1>
+<p>沿装卸道并排建厂，围着高楼形成店街，顺水渠成片耕种。切换地块，看哪些建筑被保留。</p>
+<div class="bar"><div class="switch" id="places"></div><div class="switch" id="modes"></div></div>
+<div id="plate"><div id="panel" class="panel"></div><div class="key" id="key"></div></div>
+<div class="tip" id="tip"></div>
+<div class="small" id="mini"></div><p class="hint">缩小并去色后，看看能否只凭形状区分三类街区。这里的尺寸仅用于对照。</p><footer>面积按各格的局部切平面计算。实体包括建筑、摊棚、储罐和货箱，耕地单列。道路、水渠、树木、阴影不计入。示意图用于对照布局与高度。<a href="建筑群静态首版实施记录.md">Unity 验证记录 ↗</a>　<a href="建筑群结构与密度设计.md">方案说明 ↗</a>　<a href="阶段方案.md">阶段三方案 ↗</a>　<a href="../README.md">迭代目录 ↗</a></footer></main><script>
+
+function dot(a,b){return a.reduce((s,x,i)=>s+x*b[i],0)}
+function norm(v){let l=Math.hypot(...v); return v.map(x=>x/l)}
+function cross([x,y,z],[a,b,c]){return [y*c-z*b,z*a-x*c,x*b-y*a]}
+function area(x,y){let f=(a,b)=>Math.atan2(a*b,Math.sqrt(1+a*a+b*b));return f(x+1/3,y+1/3)-f(x+1/3,y-1/3)-f(x-1/3,y+1/3)+f(x-1/3,y-1/3)}
+function calc(i,j){
+let x=i*2/3,y=j*2/3, corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>norm([x+a/3,y+b/3,1]));
+let n=norm([0,1,2].map(k=>corners.reduce((s,c)=>s+c[k],0))),u=norm(cross([0,1,0],n)),v=cross(n,u);
+function project(p){return [dot(p,u)/dot(p,n)*1.5,dot(p,v)/dot(p,n)*1.5]}
+let poly=corners.map(project);
+let margins=poly.map(([x,y],k)=>{let [a,b]=poly[(k+1)%4],h=norm([b-y,x-a]);return [dot([x,y],h),h]})
+return {n,poly,margins,area:area(x,y)/area(0,0),project}}
+
+const plots=[[0,0],[1,0],[1,1]].map(([i,j])=>calc(i,j).poly.map(p=>p.map(x=>50+x*100)))
+function layout(t,k){
+ const units=[],roads=[],links=[]
+ const add=(f,x,y,w,d,h=0,b=0)=>units.push({f,x,y,w,d,h,b})
+ const line=(w,c,...pt)=>roads.push([w,c,pt])
+ const hall=(x,y,b=0)=>add('hall',x,y,30,24,12,b)
+ const tank=(x,y)=>add('tank',x,y,11,11,12)
+ const bin=(x,y,b=0)=>add('bin',x,y,10,6,4,b)
+ const tower=(x,y)=>add('tower',x,y,23,22,40)
+ const block=(x,y,b=0)=>add('block',x,y,19,16,18,b)
+ const shop=(x,y,b=0)=>add('shop',x,y,15,13,9,b)
+ const cart=(x,y,b=0)=>add('cart',x,y,8,6,5,b)
+ const tree=(x,y,b=0)=>add('tree',x-3,y-3,6,6,9,b)
+ const house=(x,y)=>add('house',x,y,20,31,9)
+ const farm=(x,y,w,d,b=0)=>add('farm',x,y,w,d,1,b)
+ const barn=(x,y)=>add('barn',x,y,14,12,7)
+ function lane(...p){line(10,'#516270',...p);line(.64,'#f2d198',...p)}
+ function walk(...p){line(9,'#b78e72',...p);line(8,'#ffe4b9',...p)}
+ function canal(...p){line(6,'#567a62',...p);line(4.5,'#78c9c9',...p);line(.6,'#d1f4d7',...p)}
+ function pipe(...p){links.push(p)}
+ if(t===0){
+  if(k===0){
+    lane([46,0],[46,100]);line(5,'#657886',[0,34],[100,34]);line(5,'#657886',[0,66],[100,66])
+    hall(7,6,1);hall(7,38);hall(7,70);hall(55,6);hall(55,38,1);
+    for(let x of [55,69])for(let y of [69,83])tank(x,y)
+    for(let y of [70,79,88])bin(84,y,y===79?1:0)
+    pipe([10,20],[4,20],[4,96],[96,96],[96,65],[87,65],[87,12],[82,12]);pipe([32,60],[39,60],[39,65],[53,65],[53,50],[57,50])
+  }else if(k===1){
+    hall(18,14,1);hall(51,17);hall(18,54);tank(54,54);tank(68,54);tank(54,68);tank(68,68);
+    lane([14,46],[85,46]);pipe([20,25],[16,25],[16,81],[81,81],[81,63],[77,63]);bin(21,82);bin(34,82,1)
+  }else{
+    hall(24,25,1);hall(24,55);lane([60,15],[60,81]);tank(67,26);tank(67,40);bin(66,56);bin(66,64,1);pipe([26,34],[21,34],[23,66],[27,66]);pipe([51,46],[51,51],[72,51],[72,43])
+  }
+ }else if(t===1){
+  if(k===0){
+    walk([0,61],[65,61],[65,100]);walk([65,61],[100,61]);walk([30,61],[30,0])
+    tower(36,31);block(5,6);block(5,26,1);block(37,6,1);block(60,6)
+    shop(5,43,2);shop(66,27,1);shop(66,43);shop(82,6,2);shop(82,27);shop(82,43,1)
+    ;[5,22,39,77].forEach((x,i)=>shop(x,80,i%3))
+    ;[6,16,32,42,77,87].forEach((x,i)=>cart(x,68,i%3))
+    tree(27,72);tree(57,71,1);tree(71,72);tree(57,88);tree(92,22)
+  }else if(k===1){
+    walk([14,56],[85,56]);walk([46,56],[46,93])
+    tower(39,26);block(18,13);block(18,32,1);shop(66,19,1);shop(66,36);shop(20,64,2);shop(20,79);shop(65,69,1)
+    cart(52,69);cart(52,78,1);cart(65,61,2);cart(74,61);cart(40,14);cart(51,15,1);tree(38,70)
+  }else{
+    walk([19,52],[80,52]);tower(40,24);block(19,28,1);shop(65,21,2);shop(64,35,1)
+    shop(25,59,2);shop(42,59);cart(60,60);cart(34,75,1);tree(71,65);tree(28,79,1)
+  }
+ }else{
+  if(k===0){
+    canal([0,44],[100,44]);canal([51,44],[51,100])
+    house(5,6);house(27,6);house(49,6);barn(76,8);tree(78,31);tree(88,30,1);tree(94,36)
+    farm(5,50,40,19);farm(5,73,40,21,1);farm(57,50,38,25,2);farm(57,79,38,15)
+    line(6,'#d6ad72',[24,40],[24,48]);line(6,'#d6ad72',[47,72],[55,72])
+  }else if(k===1){
+    house(19,13);house(42,13);barn(66,23)
+    canal([14,50],[85,50]);farm(19,56,29,20,2);farm(52,56,28,21);farm(19,79,26,10,1);tree(73,41,1);tree(69,16)
+    line(6,'#d6ad72',[35,46],[35,54])
+  }else{
+    house(22,27);farm(48,25,28,13);farm(48,41,27,16,2)
+    canal([20,63],[78,63]);farm(26,68,23,11,1);tree(57,70);tree(66,20,1);line(5,'#d6ad72',[38,59],[38,67])
+  }
+ }
+ return {units,roads,links}
+}
+function areaPlan(P){return Math.abs(P.reduce((a,[x,y],i)=>a+x*P[(i+1)%P.length][1]-y*P[(i+1)%P.length][0],0))/2}
+function stats(t,k){
+ let {units}=layout(t,k),p=plots[k],a=areaPlan(p)
+ let base=0,field=0
+ for(let {f,w,d} of units)if(f==='farm')field+=w*d;else if(f!=='tree')base+=f==='tank'?Math.PI*w*w/4:w*d
+ return [base,field].map(x=>Math.round(x/a*100))
+}
+
+const meta=[
+ ['工业区','厂房并排成列','装卸道两侧，厂房、罐组和货场各占一段。','#a55530','#82959e','#657b86'],
+ ['住宅 / 商业区','从高楼到街摊','高楼旁接沿街楼，再向外过渡到店面和摊位。','#af4738','#dbb58d','#b78366'],
+ ['生态区','温室与田块成片','温室沿水渠排开，成片的农田决定街区形状。','#387553','#8fb270','#61804b']
+]
+function render(t,k,flat=false){
+ let {units,roads,links}=layout(t,k),plot=plots[k],S='',clip='clip'+t+k+Number(flat),ctx=meta[t]
+ function proj(x,y,z=0){x-=50;y-=50;return flat?[x,y]:[.87*x-.493*y,.328*x+.578*y-.748*z]}
+ function coords(p){return p.map(v=>proj(...v).map(x=>+x.toFixed(2)).join(',')).join(' ')}
+ function poly(p,c,b='',w=.28){S+='<polygon points="'+coords(p)+'" fill="'+c+'" stroke="'+(b||c)+'" stroke-width="'+(b?w:.10)+'" stroke-linejoin="round"/>'}
+ function path(p,c,w=.4){S+='<polyline points="'+coords(p)+'" stroke="'+c+'" stroke-width="'+w+'" stroke-linejoin="round" stroke-linecap="round" fill="none"/>'}
+ function rect(x,y,w,d,z,c,b=''){poly([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],c,b)}
+ function prism(x,y,w,d,z,h,top,front,side,edge=''){
+ if(!flat){poly([[x,y+d,z],[x+w,y+d,z],[x+w,y+d,z+h],[x,y+d,z+h]],front);poly([[x+w,y,z],[x+w,y+d,z],[x+w,y+d,z+h],[x+w,y,z+h]],side)}
+ rect(x,y,w,d,z+h,top,edge)}
+ function cyl(x,y,r,z,h,a,b,c){
+ let p=Array.from({length:16},(_,i)=>[x+r*Math.cos(i*Math.PI/8),y+r*Math.sin(i*Math.PI/8),z+h])
+ if(!flat)for(let i=0;i<16;i++){let v=p[i],w=p[(i+1)%16];if(.493*(v[0]+w[0]-2*x)+.87*(v[1]+w[1]-2*y)>0)poly([v,w,[w[0],w[1],z],[v[0],v[1],z]],i<2||i>12?c:b)}
+ poly(p,a)}
+ function windows(x,y,z,w,n,col,h=2){let step=w/n;for(let i=0;i<n;i++){let l=x+step*i+.45,r=x+step*(i+1)-.45;poly([[l,y,z],[r,y,z],[r,y,z+h],[l,y,z+h]],col)}}
+ function sideWin(x,y,z,d,n,col,h=2){let step=d/n;for(let i=0;i<n;i++){let l=y+step*i+.5,r=y+step*(i+1)-.5;poly([[x,l,z],[x,r,z],[x,r,z+h],[x,l,z+h]],col)}}
+ function ridge(x,y,w,d,h,l,a,b,c){
+ if(!flat)poly([[x+w,y,h],[x+w,y+d,h],[x+w,y+d/2,h+l]],c)
+ poly([[x,y,h],[x+w,y,h],[x+w,y+d/2,h+l],[x,y+d/2,h+l]],a)
+ poly([[x,y+d/2,h+l],[x+w,y+d/2,h+l],[x+w,y+d,h],[x,y+d,h]],b)
+ path([[x,y+d/2,h+l],[x+w,y+d/2,h+l]],c,.6)}
+ function unit(o){
+ let {x,y,w,d,h,b,f}=o,F=y+d,R=x+w
+ if(f==='tree'){
+ cyl(x+3,y+3,.6,0,5,'#8a6945','#87552d','#644229')
+ cyl(x+3,y+3,3,3.3,3,b?'#63933d':'#4e8651','#37734a','#31664b')
+ cyl(x+2.7,y+2.7,2.55,6.3,2,b?'#cfdb64':'#8fb54e','#78a846','#608d4b')
+ if(b)cyl(x+3,y+4,.65,8.3,.2,'#ffaf4d','#ffaf4d','#ffaf4d')
+ }else if(f==='hall'){
+ prism(x,y,w,d,0,h-3,'#344d63','#59758d','#3a5065')
+ if(!flat){
+ windows(x+1,F,5.3,w-2,7,'#bad9db',2.1);sideWin(R,y+1,5,d-2,5,'#769eaa',2.5)
+ for(let i=0;i<2;i++)prism(x+3+13*i,F-.35,9,.48,.1,4.3,'#ffbf64','#2f485a','#354554')}
+ for(let i=0;i<3;i++){
+ let Y=y+8*i
+ ridge(x,Y,w,8,9,3,'#607993',b?'#9fb5c5':'#849eb9','#465d71')
+ path([[x+1,Y+4.6,11.55],[R-1,Y+4.6,11.55]],'#c6dadc',.65)}
+ if(b){cyl(x+6,y+5,3.4,10,5,'#c7804c','#344c5e','#243848')
+ cyl(x+6,y+5,2.35,15,7,'#465c6e','#446074','#2d4254')
+ cyl(x+6,y+5,2.5,19,1.7,'#efa960','#ed924c','#bc6839')
+ cyl(x+6,y+5,1.6,22,.1,'#203245','#253747','#203245')}
+ else{for(let i=0;i<2;i++)prism(x+18+i*5,y+9,3.7,4,11,2,'#d3e0dc','#587081','#425263')}
+ }else if(f==='tank'){
+ cyl(x+5.5,y+5.5,5.45,0,11,'#e1e3d5','#b8c8ca','#798f9f')
+ cyl(x+5.5,y+5.5,5.55,6,1.7,'#ef955e','#e68e51','#c7663c')
+ cyl(x+5.5,y+5.5,4.8,11,.35,'#b3c5c6','#708293','#526d78')
+ cyl(x+5.5,y+5.5,1.5,11.35,.65,'#637b8b','#637b8b','#526d78')
+ }else if(f==='bin'){
+ prism(x,y,w,d,0,h,b?'#e2c16b':'#e6814d',b?'#d7a045':'#bb6139','#86492d')
+ for(let i=1;i<6;i++)path([[x+1.5*i,y+.5,h],[x+1.5*i,F-.5,h]],'#ffdb9a',.35)
+ }else if(f==='tower'||f==='block'){
+ let big=f==='tower',H=big?34:16
+ prism(x,y,w,d,0,H,'#f9d594',b?'#eaaa78':'#ffdfac','#bb6d50')
+ if(!flat)for(let i=2;i<H-2;i+=5){
+ windows(x+1,F,i,w-2,big?5:4,'#4b6371',2.8);sideWin(R,y+1,i,d-2,4,'#584950',2.8)
+ if(big)prism(x-.3,y-.3,w+.6,d+.6,i+3.1,.7,'#f9e3bd','#df7953','#9f473a')}
+ if(big){
+ prism(x-.3,y-.3,w+.6,d+.6,H,1.5,'#f17b51','#be523e','#9e4634')
+ prism(x+3,y+3,w-6,d-6,H+1.5,4,'#ffd9a1','#f1b076','#b96d45')
+ prism(x+2,y+2,w-4,d-4,H+5.5,1,'#dd613f','#b14733','#963727')
+ rect(x+4,y+4,w-8,d-8,H+6.6,'#ffa56b')
+ prism(x+6,y+6,7,5,H+6.6,1.4,'#ffe5b7','#ce7152','#a6523e')
+ }else{ridge(x,y,w,d,H,3,b?'#da7140':'#c85739',b?'#fe9b5d':'#f07a46','#ffbf78')
+ prism(x+3,y+8,3,3,H+2,2,'#f5c583','#ac5546','#903e35')}
+ }else if(f==='shop'||f==='cart'||f==='barn'){
+ let tiny=f==='cart',shed=f==='barn',c=['#d9593e','#208580','#e79728'][b]
+ if(!tiny){
+ prism(x,y,w,d-1,0,h-2,'#ab5636',shed?'#c78f53':'#ffdf9e',shed?'#8c623c':'#b66b48')
+ if(!flat)windows(x+.5,F-1,1,w-1,3,'#486069',3.6)
+ ridge(x,y,w,d-1,h-2,2,shed?'#876744':'#b7462c',shed?'#c6965c':'#f16e41',shed?'#f3c180':'#ffb16b')}
+ else {prism(x,y,w,d,0,2,'#e5ad60','#975a3a','#733b31');for(let dx of [1,w-1])prism(x+dx,y+2,.38,2,2,3,c,'#855733','#855733')}
+ if(!shed){let start=tiny?y:F-4
+ for(let i=0;i<7;i++){let a=x+i*w/7,r=a+w/7;poly([[a,start,h],[r,start,h],[r,F,h-1.4],[a,F,h-1.4]],i%2?'#ffedba':c)}
+ path([[x,F,h-1.4],[R,F,h-1.4]],c,.6)}
+
+ }else if(f==='house'){
+ prism(x,y,w,d,0,6,'#689d7c','#66af96','#448e7b')
+ if(!flat){
+ poly([[x,F,6],[x+10,F,11],[R,F,6]],'#93ddbb')
+ for(let i=1;i<5;i++)path([[x+4*i,F,0],[x+4*i,F,6]],'#2c745d',.65)
+ prism(x+7,F-.5,6,.55,0,5,'#f8efbc','#286450','#235443')}
+ poly([[x,y,6],[x+10,y,11],[x+10,F,11],[x,F,6]],'#aeefc8')
+ poly([[x+10,y,11],[R,y,6],[R,F,6],[x+10,F,11]],'#6dd0b1')
+ for(let i=0;i<=4;i++){let Y=y+i*d/4;path([[x,Y,6],[x+10,Y,11],[R,Y,6]],'#31795d',.68)}
+ path([[x+10,y,11],[x+10,F,11]],'#f6f4cc',1.12)
+ path([[x+2,y+1,7],[x+2,F-1,7]],'#e1ffe8',.8)
+ }else if(f==='farm'){
+ prism(x,y,w,d,0,.9,'#966940','#785334','#725136')
+ let n=Math.max(2,Math.floor(d/5)),c=['#95b947','#e0bd48','#42854c'][b],a=['#c0db5a','#ffe485','#76b455'][b]
+ for(let i=0;i<n;i++){let Y=y+1+(d-1)*i/n,H=(d-1)/n-1
+ prism(x+1,Y,w-2,H,.9,1.1,c,'#65803b','#477144')
+ for(let j=0;j<(w-4)/4;j++)rect(x+1.4+4*j,Y+.25,2.6,H*.6,2.1,a)}
+ }}
+ let z0=flat?0:4
+ S+='<defs><clipPath id="'+clip+'"><polygon points="'+coords(plot)+'"/></clipPath></defs>'
+ poly(plot.map(([x,y])=>[x+1,y+2,-z0-1]),'#1b343022')
+ poly(plot.map(([x,y])=>[x,y,-z0]),ctx[5])
+ for(let i=0;i<4;i++){let a=plot[i],b=plot[(i+1)%4];poly([a,b,[...b,-z0],[...a,-z0]],ctx[5])}
+ poly(plot,ctx[4])
+ S+='<g clip-path="url(#'+clip+')">'
+ for(let [w,c,p] of roads)path(p,c,w)
+ if(t===0){if(k===0)for(let n=0;n<7;n++){path([[91,5+n*8],[95,1+n*8]],'#f2d197',1.5)}
+ if(k===2)for(let n=0;n<4;n++)path([[66,21+n*6],[77,21+n*6]],'#83979b',.6)}
+ if(t===1){for(let [w,c,p] of roads)if(w===8)path(p,c,w);let [a,b]=[[58,61],[46,56],[51,52]][k];for(let n=-2;n<3;n++)path([[a+n*1.4,b-2.6],[a+n*1.4,b+2.6]],'#c19c79',.78)}
+ path([...plot,plot[0]],ctx[5],3.4);path([...plot,plot[0]],'#fff6d499',1.3)
+ if(!flat)for(let o of units){
+ let {x,y,w,d,h}=o,s=h*.23
+ poly([[x,y],[x+w,y],[x+w+s,y+s*.8],[x+w+s,y+d+s*.8],[x+s,y+d+s*.8],[x,y+d]],'#1e343737')}
+ for(let p of links){path(p,'#714c3c',2.4);path(p,'#ee9956',1.65)}
+ S+='</g>'
+ units.sort((a,b)=>(a.x+a.w*.5)*.49+(a.y+a.d*.5)*.87-(b.x+b.w*.5)*.49-(b.y+b.d*.5)*.87)
+ for(let o of units)unit(o)
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+(flat?'-56 -56 112 112':'-73 -62 146 117')+'" role="img" aria-label="'+ctx[0]+'">'+S+'</svg>'
+}
+
+
+const counts=[
+ ['5 间厂房 · 4 座储罐','3 间厂房 · 4 座储罐','2 间厂房 · 2 座储罐'],
+ ['1 座高楼 · 4 栋中层 · 10 间店 · 6 个摊','1 栋高楼 · 2 栋中层 · 5 间店 · 6 个摊','1 栋高楼 · 1 栋中层 · 4 间店 · 2 个摊'],
+ ['3 座温室 · 4 块田 · 1 间农舍','2 座温室 · 3 块田 · 1 间农舍','1 座温室 · 3 块田']
+]
+const facts=[
+ ['一条货运道分开两列厂房，右前方集中储运。','装卸道横过窄地，罐组占据一侧。','两间等宽厂房沿长边排，储罐单独靠边。'],
+ ['高楼和中层楼形成街心，小店与摊位沿街。','高楼保留原尺寸，商铺沿短街两侧排开。','高楼旁保留中层楼和店铺，窄角安排小摊。'],
+ ['温室和田畦隔渠相望，木桥连接两岸。','减少一座温室，田畦沿着梯形地块收短。','温室靠宽边，三块田和一条水渠围住它。']
+]
+let site=0,flatMode=false
+const $=id=>document.getElementById(id)
+function draw(){
+ $('places').innerHTML=['中心格','边格','角格'].map((a,i)=>'<button aria-pressed="'+(site===i)+'" onclick="site='+i+';draw()">'+a+'</button>').join('')
+ $('modes').innerHTML=['斜视 · 看高度','俯视 · 看占地'].map((a,i)=>'<button aria-pressed="'+(flatMode===!!i)+'" onclick="flatMode='+!!i+';draw()">'+a+'</button>').join('')
+ $('panel').innerHTML=meta.map(([label,title,des,c],i)=>{
+ let [b,f]=stats(i,site)
+ return '<section class="card"><div class="eyebrow"><h2>'+label+'</h2><span class="badge" style="color:'+c+'">'+title+'</span></div><div class="drawing">'+render(i,site,flatMode)+'</div><div class="caption"><b>'+counts[i][site]+'</b><p>'+facts[i][site]+'</p><p style="color:'+c+';margin-top:6px">实体占地 '+b+'%'+(f?'　耕地 '+f+'%':'')+'</p></div></section>'}).join('')
+ $('key').innerHTML='<span>TOWERSTACKER　 /　 '+['中心格','边格','角格'][site]+'　·　'+(flatMode?'俯视':'斜视')+'</span><span>同一绘图尺度　 /　 概念示意，非实机画面</span>'
+ $('mini').innerHTML=[0,1,2].map(i=>render(i,site,flatMode).replaceAll('clip'+i+site,'mini'+i+site)).join('');
+ $('tip').innerHTML='<b>看图建议　</b>'+['先看天际线。工业区有重复的厂房锯齿顶，商住区从高到低，生态区最贴近地面。','留意窄边。先移走一整间附属建筑，给通路让位，再利用剩下的狭长空间。','看最小组合能否成立。工业区仍有两间厂房，商业区仍有一条街，生态区保住了连片农田。'][site]
+}
+draw()</script></html>

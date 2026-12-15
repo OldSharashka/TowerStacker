@@ -1,0 +1,131 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TowerStacker · 海流观察</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b2030;color:#eff9f7;font:16px/1.7 "Microsoft YaHei",sans-serif}main{max-width:1060px;margin:auto;padding:32px 4vw 64px}header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}b{font-size:12px;letter-spacing:.18em;color:#73decd}small,p,footer{color:#abd0d9}h1{font-size:clamp(23px,3vw,34px);margin:14px 0 4px}p{margin:4px 0 18px}canvas,img{width:100%;display:block;border-radius:14px}button{background:#19374b;color:#d4ecf1;padding:9px 16px;border-radius:40px;cursor:pointer;border:1px solid #336077;font:inherit;font-size:14px}button[aria-pressed=true]{background:#89e4d1;color:#073535}button:hover{border-color:#fff}nav{margin:14px 0 12px}input{width:100%;margin:0;accent-color:#83ddcd}output{font:15px monospace}section{padding-top:32px}footer{font-size:14px}h2{margin:0 0 8px}#note{color:#f3cd89}.group{display:flex;gap:7px}
+</style><main><header><b>TOWERSTACKER　/　SEA STUDY　02</b><small>概念动效 · 独立绘制 · 8 秒循环</small></header>
+<h1>看水流绕过街角</h1><p>沿左侧岸墙往下看，跟着一小簇白沫绕过拐角。试着关掉白浪，观察水流方向是否依然清楚。</p>
+<canvas id="sea" width="960" height="540">请使用支持 Canvas 的浏览器</canvas>
+<nav><div class="group"><button id="play">暂停</button><button id="slow" aria-pressed="false">半速</button></div><output id="time"></output><div class="group"><button id="current" aria-pressed="true">海流 ✓</button><button id="foam" aria-pressed="true">白浪 ✓</button></div></nav>
+<input id="scrub" type="range" min="0" max="7.99" step="0.01" value="0" aria-label="动效进度">
+<footer><span id="note"></span><small>可拖动时间轴定格</small></footer>
+<section><h2>回到游戏视距</h2><p>左侧看海流的疏密，右侧看海流和紫色可放置面的对比。全景沿用原项目网格与建筑设计，生成图仅示意水面。</p><img src="图示/海面V2-全景.png" alt="空球及对局海面概念图"></section><p><a style="color:#89e4d1" href="海面方案V2.md">返回海面方案 V2</a></p>
+</main><script>
+function draw(c,t,flow=true,waves=true) {
+const {PI,sin,cos,abs,exp,sqrt,pow,min,max}=Math,TAU=2*PI,ph=t*TAU/8;
+const grad=(x,y,u,v,...colors)=>{const q=c.createLinearGradient(x,y,u,v);colors.forEach((cl,i)=>q.addColorStop(i/(colors.length-1),cl));return q};
+const line=(points,color,width=1)=>{c.beginPath();for(let p of points)c.lineTo(...p);c.strokeStyle=color;c.lineWidth=width;c.stroke()};
+const fill=(pts,col)=>{c.beginPath();for(let p of pts)c.lineTo(...p);c.closePath();c.fillStyle=col;c.fill()};
+const dot=(x,y,r,co,b=r)=>{c.beginPath();c.ellipse(x,y,r,b,0,0,TAU);c.fillStyle=co;c.fill()};
+const seq=(a,b,n,fn)=>Array.from({length:n+1},(_,i)=>fn(a+(b-a)*i/n,i/n));
+const seed=i=>{let v=sin(i*341.233+43.56)*8645;return v-Math.floor(v)};
+let bank=x=>292-abs(x-324)*.54;
+let stream=(x,d)=>{let k=x-324, l=10+d*.99, bend=(1-exp(-d/175))*.78;return 292+d-.54*(sqrt(k*k+l*l)-l*.64)*(1-bend)+bend*(.046*k+21*sin(k*.008-1.3)+17*sin(k*.004+1))};
+let track=(x,d)=>[x,stream(x,d)];
+c.lineJoin='round';c.lineCap='round';
+c.fillStyle=grad(0,550,360,-80,'#1169ac','#087fb7','#0068a6','#085391');c.fillRect(0,0,960,540);
+function drift(cx,d,len,width,color,alpha,phase,b=0){
+ let f=(s,n)=>{let x=cx+s*len,r=width*pow(max(0,sin(PI*(s+1)*.5)),.85),off=(.18*sin(6*s+phase)+.075*sin(10*s-phase)+.038*cos(16*s+2*phase));
+ return track(x,max(1,d+r*(off+n*(.7+.11*sin(8*s+phase*n)+.025*sin(17*s+phase)))+b*s))};
+ c.globalAlpha=alpha;fill([...seq(-1,1,42,s=>f(s,1)),...seq(1,-1,42,s=>f(s,-1))],color);c.globalAlpha=1
+}
+drift(690,202,650,112,'#155490',.28,4,13);
+drift(60,360,360,88,'#249dc3',.35,1,28);
+drift(870,402,460,152,'#2cbccb',.28,1,-50);
+drift(932,410,400,72,'#2bcece',.26,0,-34);
+drift(903,125,330,78,'#13a9bf',.34,4,41);
+for(let d of [105,65,37,20,10]) {
+ let pts=seq(-15,985,260,x=>track(x,d*(1+.14*sin(x*.04)+.13*cos(x*.022)+.04*sin(x*.085))));fill([[-15,-100],...pts,[985,-100]],d>37?'#16e2cf37':d>17?'#3ff9cb40':'#98fbd865')
+}
+const ft=flow?t:0,fp=flow?ph:0;
+for(let i=0;i<12;i++){
+ let d=[17,33,64,71,92,112,137,155,173,192,228,250,280,315,361,400,458][i], step=[300,440,520,596,468][i%5],len=step*(.29+.19*seed(i)),w=5+seed(9*i+2)*22;
+ for(let j=-1;j<6;j++){let x=(j+seed(i*6+32)+ft/8)*step;if(x+len<0||x-len>960)continue;
+ drift(x,d,len,w,i%3?'#32d6d5':'#39aff2',.067+.092*seed(i*3),i+.42*sin(fp+i),7*sin(i));
+ if(i%2)drift(x-12,d+5,len*.57,w*.28,'#7bf4e0',.11,i+.42*sin(fp+i),6*sin(i));
+ }}
+// Thin irregular contact foam and a wandering detached lip
+let shore=(x,offset)=>[x,bank(x)+offset];
+let foam=x=>6+sin(.08*x-ph)*1.8+cos(.17*x-ph*2)*1.1+sin(x*.47-2*ph)*1.1+sin(.033*x-ph*2)*1.7;
+fill([...seq(-10,971,600,x=>shore(x,-1)),...seq(971,-10,600,x=>shore(x,foam(x)))],'#e2fff1db');
+for(let i=0;i<440;i++){
+ let x=seed(i)*965,r=(.6+seed(i+42)*2.6)*(.74+.26*sin(ph*2-i));
+ dot(x,bank(x)+foam(x)*(.5+1.95*seed(4*i+3)),r,i%4?'#f1fff6c9':'#0eaba8ad',r*.71);
+}
+for(let i=0;i<25;i++){let a=41*i+6*sin(ph+i);line(seq(a,a+32*seed(i),12,x=>shore(x,13+4*sin(.05*x-ph*2)+1.4*cos(x*.26+ph))), '#acf9eca8',1.3)}
+// suspended flecks drift and separate around the fixed point
+function sliver(x,d,len,w,col,opacity,phase){
+ const f=(s,side)=>track(x+s*len,d+w*(sin(4*s+phase)*.23+side*pow(max(0,1-s*s),1.4)*(1+.29*sin(7*s+phase))));
+ c.globalAlpha=opacity; fill([...seq(-1,1,14,s=>f(s,1)),...seq(1,-1,14,s=>f(s,-1))],col);c.globalAlpha=1;
+}
+for(let i=0;i<12;i++){
+ let d=[23,31,43,67,79,87,115,126,150,165,181,196,245,269,359,378,405,423,440,468,501,531][i],step=[355,420,498,570,450][i%5],s=seed(i*101+61);
+ for(let j=-1;j<4;j++){
+ let x=(j+s+ft/8)*step;if(x< -65||x>1050)continue;
+ let a=(.5+.5*cos(i*41+x*.009+fp)),p=(.18+.8*a*a)*(i%4?.67:1);
+ let l=(5+24*seed(3*i))*(.6+a*.4);
+ sliver(x,d,l,.68+seed(i+3)*.88,'#c5fff7',p,i);
+ if(i%3!==1)sliver(x-l*.7-7,d+5,6,.87,'#91f1f8',p,i+2);
+ for(let z=0;z<3;z++){let u=x-l-4-26*seed(i+9*z);c.globalAlpha=p;dot(u,stream(u,d+6*(seed(z+i*6)-.5)),.38+seed(i*17+z)*1.08,'#c7fff2');c.globalAlpha=1}
+ }}
+// identifiable clump moving past the headland
+let head=94+ft*62, fade=min(1,ft/1.2,(8-ft)/1.5);
+sliver(head,37,21,1.7,'#effff7',fade*.94,1);
+sliver(head-25,41,9,1.1,'#bdfff9',fade*.96,1);
+for(let n=0;n<12;n++){
+ let x=head-12-49*seed(n+7),d=39+10*(seed(13*n)-.44);
+ c.globalAlpha=fade*(.5+.5*seed(n+3));dot(x,stream(x,d),.65+seed(n)*1.15,'#e5fff9')
+}
+c.globalAlpha=1;
+// sunlight only flares locally
+for(let i=0;i<33;i++){
+ let x=526+seed(i*19)*423,d=40+seed(i*11)*161;let light=pow(.5+.5*sin(ph*3-x*.042+i*2),5);
+ sliver(x+4*sin(ph+i),d,2+light*seed(i)*12,.42+light*.65,'#fffbe0',.79*light,i);
+}
+if(waves&&t>3.4&&t<6.4){
+ let a=(t-3.4)/3, life=sin(a*PI),cx=461+97*a,d=117+22*a;
+ drift(cx,d+8,93*life,8*life,'#165794',.4*life,1);drift(cx,d,94*life,7*life,'#4df5da',.55*life,1);
+ let wv=s=>[cx+s*life*107,stream(cx+s*life*107,d)+life*(4*sin(s*4)-4*cos(s*3))];
+ c.globalAlpha=life;line(seq(-1,1,90,wv),'#80f9df',2.1);for(let k=0;k<48;k++){let [x,y]=wv(-.54+seed(k)*.62);dot(x,y-seed(3*k)*4-12*pow(a,4)*seed(k),(.35+seed(81*k)*2.1)*life,'#f7fff0')};c.globalAlpha=1
+}
+
+const P=(a,b,h=0)=>[324+a-b,292-.54*(a+b)-h];
+let tile=(a,b,w,l,h,H,left,right,top)=>{
+ let s=P(a,b,h),e=P(a+w,b,h),n=P(a,b+l,h),v=P(a,b,H),z=P(a+w,b,H),k=P(a,b+l,H);
+ fill([s,n,k,v],left);fill([s,e,z,v],right);fill([v,z,P(a+w,b+l,H),k],top)};
+tile(0,0,650,366,0,18,'#9c6451','#805948','#edbb80');
+for(let j=0;j<24;j++){tile(j*29,0,28.4,13,13,19,'#976753','#ae7955','#fbd696');tile(0,j*29,13,28.4,13,19,'#a77555','#865740','#ffd99e')}
+tile(18,18,600,300,18,19,'#df966e','#be8b67','#d99c70');
+tile(19,65,600,33,19,19,'','','#f7cd89');
+tile(109,17,27,260,19,19,'','','#f7cd89');
+function shop(a,b,w,l){
+ tile(a+5,b-7,w+10,l+4,19,19,'','','#995e4b87');
+ tile(a,b,w,l,19,92,'#ffe2a3','#d48a58','#d48a58');
+ tile(a,b,w,l,19,27,'#c87b4c','#a85842','#be6849');
+ for(let j=0;j<3;j++){let p=a+9+30*j;tile(p,b-1,23,2,27,69,'#553b3c','#694445','#c48356');tile(p+2,b-2,18,2,34,66,'#777','#25425a','#c5936b');tile(p+3,b-3,7,2,45,62,'#777','#558697','#df9972')}
+ tile(a-1,b+10,1,26,25,68,'#30495a','#af704b','#ee9c52');
+ tile(a-6,b-7,w+12,l+14,88,92,'#b4553a','#753e37','#ea532e');
+ let roof=(x,y)=>P(x,b+y,95+35*(1-abs(y-l/2)/(l/2+7)));
+ for(let j=0;j<6;j++){let lo=-7+(l/2+7)*j/6,hi=lo+(l/2+7)/6+.45;
+ fill([roof(a-6,lo),roof(a+w+6,lo),roof(a+w+6,hi),roof(a-6,hi)],['#e84926','#fa5828','#fd632e','#f4582b','#ea4421','#fb5e28'][j])}
+ fill([P(a-6,b-7,91),P(a-6,b+l+7,91),roof(a-6,l/2)],'#ba4124');
+ line([roof(a-6,-7),roof(a-6,l/2),roof(a-6,l+7)],'#ff9b50',5);
+ line([roof(a-6,l/2),roof(a+w+6,l/2)],'#ffb255',6);
+ for(let j=0;j<10;j++){
+ let x=a+3+j*9,y=b-23,co=j%2?'#fff4c8':'#22b89e';
+ fill([P(x,b,79),P(x+9,b,79),P(x+9,y,63),P(x,y,63)],co);
+ fill([P(x,y,63),P(x+9,y,63),P(x+9,y,55),P(x,y,55)],j%2?'#e7c99c':'#127d7b')}
+}
+shop(148,47,100,74);shop(26,128,99,80);shop(26,47,99,72);
+for(let [a,b,r] of [[14,26,14],[18,92,18],[139,28,19],[265,27,15],[303,41,21],[340,27,14]]){
+ let [x,y]=P(a,b,20);dot(x+6,y,r, '#89584189',r*.45);tile(a-3,b-3,6,6,20,42,'#754526','#5b321d','#805a30');
+ let leaf=(rx,ry,dx,dy,col)=>fill(seq(0,TAU,8,q=>[x+dx+rx*cos(q+.3),y+dy+ry*sin(q+.3)]),col);
+ leaf(r,r,0,-32,'#448047');leaf(r*.92,r*.85,-r*.14,-37,'#84af33');leaf(r*.74,r*.57,-r*.24,-42,'#b3d848')
+}
+}
+const el=id=>document.getElementById(id),ctx=el("sea").getContext('2d');
+let playing=true,half=false,flow=true,waves=true,t=0,last=performance.now();
+function paint(){draw(ctx,t,flow,waves);el('time').textContent=t.toFixed(2)+' / 8.00 s';el('scrub').value=t;el('note').textContent=!flow?'海流关闭 · 观察岸边和局部光点':t<3?'左侧岸边 · 浮沫靠近转角':t<4.4?'街角下方 · 浮沫顺着岸线转向':waves&&t<6.4?'开阔水面 · 一道小浪翻白并散开':'右侧浅水 · 浮沫离开转角'}
+function tick(now){if(playing){t=(t+Math.min(.1,(now-last)/1000)*(half?.5:1))%8;paint()}last=now;requestAnimationFrame(tick)}
+function toggle(id,v,label){el(id).setAttribute('aria-pressed',v);if(label)el(id).textContent=label+(v?' ✓':' ×');paint()}
+function run(v){playing=v;el('play').textContent=v?'暂停':'继续'}
+el('play').onclick=()=>run(!playing);el('current').onclick=()=>toggle('current',flow=!flow,'海流');el('foam').onclick=()=>toggle('foam',waves=!waves,'白浪');el('slow').onclick=()=>toggle('slow',half=!half);el('scrub').oninput=e=>{run(false);t=+e.target.value;paint()};paint();requestAnimationFrame(tick);
+</script></html>
