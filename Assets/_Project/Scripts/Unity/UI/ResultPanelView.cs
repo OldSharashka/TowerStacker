@@ -1,127 +1,268 @@
-using BigInteger = System.Numerics.BigInteger;
 using System;
+using System.Collections.Generic;
+using Tower.Core;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Tower.Unity.View
 {
-    /// <summary>
-    /// 结算面板（文档 5.「本局结算」）：总分 / 目标 / 结果 / 最高单回合 + 两个重开按钮。
-    /// 白盒默认样式；显示时铺一层半透明底挡住球面，避免误操作。
-    /// </summary>
     public sealed class ResultPanelView : MonoBehaviour
     {
-        private GameObject _root;
-        private Text _total;
-        private Text _target;
-        private Text _verdict;
-        private Text _best;
+        private const float Width = 506;
+        private const float Height = 756;
+        private RectTransform panel;
+        private CanvasGroup layer;
+        private Text total, target, verdict, best, reviewCaption, rounds;
+        private RectTransform plot;
+        private readonly List<Image> bars = new();
+        private readonly RectTransform[] pins = new RectTransform[3];
+        private readonly Image[] symbols = new Image[3];
+        private Button review;
+        private TurnRecord record;
+        private float intro;
+        private float revisit = -1f;
+        private PlanetMeshBuilder planet;
+        private PlanetSpin spin;
+        private Camera cameraRef;
+        private PlanetArtPresentation art;
+        private readonly float[] lights = new float[Board.CellCount];
 
+        public event Action ViewPlanetClicked;
         public event Action RestartSameClicked;
         public event Action RestartNewClicked;
-
-        public bool IsVisible => _root != null && _root.activeSelf;
-
-        private static readonly Color Backdrop = new Color(0f, 0f, 0f, 0.62f);
-        private static readonly Color PanelColor = new Color(0.10f, 0.11f, 0.145f, 0.98f);
-        private static readonly Color TextMain = new Color(0.92f, 0.94f, 0.97f);
-        private static readonly Color TextDim = new Color(0.65f, 0.68f, 0.75f);
-        private static readonly Color Win = new Color(0.45f, 0.90f, 0.52f);
-        private static readonly Color Lose = new Color(0.95f, 0.48f, 0.42f);
-        private static readonly Color ButtonColor = new Color(0.22f, 0.24f, 0.31f);
+        internal event Action ReviewClicked;
+        public bool IsVisible => gameObject.activeInHierarchy;
+        private static readonly Color Gold = UiFactory.Gold;
+        private static readonly Color Ink = UiFactory.Paper;
+        private static readonly Color Muted = UiFactory.Muted;
+        private static readonly Color Mint = UiFactory.Mint;
 
         public static ResultPanelView Create(Transform canvasRoot)
         {
-            var go = new GameObject("ResultPanel", typeof(RectTransform));
-            go.transform.SetParent(canvasRoot, false);
-
-            var view = go.AddComponent<ResultPanelView>();
+            var rect = UiFactory.CreateRect(canvasRoot, "ResultPanel", Vector2.zero, Vector2.one,
+                new Vector2(.5f, .5f), Vector2.zero, Vector2.zero);
+            var view = rect.gameObject.AddComponent<ResultPanelView>();
             view.Build();
-            view._root.SetActive(false);
+            view.gameObject.SetActive(false);
             return view;
+        }
+
+        private static RectTransform Area(Transform root, string key, float x, float y, float w, float h)
+            => UiFactory.CreateRect(root, key, Vector2.up, Vector2.up, Vector2.up,
+                new Vector2(x, -y), new Vector2(w, h));
+
+        private Text Line(string key, int size, Color color, float x, float y, float width, float h,
+            string content = "", bool bold = false, TextAnchor align = TextAnchor.MiddleLeft)
+        {
+            var label = UiFactory.CreateLabel(panel, key, content, size, color, align,
+                new Vector2(x, -y), new Vector2(width, h));
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
+            label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 14;
+            label.resizeTextMaxSize = size;
+            return label;
         }
 
         private void Build()
         {
-            var rootRect = GetComponent<RectTransform>();
-            rootRect.anchorMin = Vector2.zero;
-            rootRect.anchorMax = Vector2.one;
-            rootRect.offsetMin = Vector2.zero;
-            rootRect.offsetMax = Vector2.zero;
-            _root = gameObject;
+            Vector2 right = new Vector2(1, .5f);
+            panel = UiFactory.CreateRect(transform, "Panel", right, right, right,
+                new Vector2(-86, 0), new Vector2(Width, Height));
+            layer = panel.gameObject.AddComponent<CanvasGroup>();
+            UiFactory.Rounded(panel, "Frame", new Color32(201, 164, 105, 255)).raycastTarget = true;
+            var inset = UiFactory.Rounded(panel, "Harbor", new Color32(18, 42, 62, 255)).rectTransform;
+            inset.offsetMin = Vector2.one * 2;
+            inset.offsetMax = -inset.offsetMin;
+            Line("Title", 25, Ink, 36, 28, 230, 45, "本局结算", true);
+            verdict = Line("Verdict", 25, Mint, 256, 28, 214, 45, "", true, TextAnchor.MiddleRight);
+            Line("Total Label", 20, Muted, 36, 93, 206, 34, "总分");
+            total = Line("Total", 68, Gold, 32, 117, 428, 94, "", true);
+            target = Line("Target", 22, Ink, 36, 211, 414, 36);
+            UiFactory.CreateImage(Area(panel, "Divider", 36, 274, 434, 2), "Rule", UiFactory.Slate);
+            Line("Trend", 20, Muted, 36, 293, 200, 34, "每回合得分");
+            rounds = Line("Rounds", 19, Muted, 238, 293, 232, 34, "", false, TextAnchor.MiddleRight);
+            plot = Area(panel, "Scores", 36, 348, 434, 94);
+            best = Line("Best", 23, Ink, 36, 455, 434, 43, "", true);
+            review = MakeButton(panel, "回看最佳回合", new Vector2(0, 193), 434,
+                () => ReviewClicked?.Invoke());
+            reviewCaption = review.GetComponentInChildren<Text>();
+            MakeButton(panel, "观赏星球", new Vector2(0, 107), 434, () => ViewPlanetClicked?.Invoke(), true);
+            MakeButton(panel, "同种子重开", new Vector2(-112, 38), 210, () => RestartSameClicked?.Invoke());
+            MakeButton(panel, "换种子重开", new Vector2(112, 38), 210, () => RestartNewClicked?.Invoke());
 
-            Image backdrop = UiFactory.CreateImage(transform, "Backdrop", Backdrop, true);
-            backdrop.raycastTarget = true;
-
-            RectTransform panel = UiFactory.CreateRect(
-                transform, "Panel",
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                Vector2.zero, new Vector2(600f, 400f));
-            UiFactory.CreateImage(panel, "Bg", PanelColor, true);
-
-            Line(panel, "Title", "本 局 结 算", 30, TextMain, -28f, 36f).fontStyle = FontStyle.Bold;
-            _total = Line(panel, "Total", "总分  0", 26, TextMain, -92f, 34f);
-            _target = Line(panel, "Target", "目标  0", 22, TextDim, -134f, 30f);
-            _verdict = Line(panel, "Verdict", "达标", 30, Win, -186f, 38f);
-            _verdict.fontStyle = FontStyle.Bold;
-            _best = Line(panel, "Best", "最高单回合 0（第 1 回合）", 18, TextDim, -238f, 26f);
-
-            MakeButton(panel, "重  开", new Vector2(-120f, 28f), () => RestartSameClicked?.Invoke());
-            MakeButton(panel, "换种子重开", new Vector2(120f, 28f), () => RestartNewClicked?.Invoke());
+            for (int i = 0; i < pins.Length; i++)
+            {
+                var pin = pins[i] = UiFactory.CreateRect(transform, "Placement "+(i+1),
+                    Vector2.one*.5f, Vector2.one*.5f, new Vector2(.5f, .5f), Vector2.zero, new Vector2(87, 54));
+                UiFactory.Rounded(pin, "Edge", Gold);
+                UiFactory.Rounded(Area(pin, "Inset", 2, 2, 83, 50), "Fill", UiFactory.Navy);
+                UiFactory.CreateLabel(pin, "Order", (i+1).ToString(), 24, Gold, TextAnchor.MiddleCenter,
+                    new Vector2(4, -3), new Vector2(28, 48)).fontStyle = FontStyle.Bold;
+                symbols[i] = UiFactory.CreateImage(Area(pin, "Art", 31, 2, 50, 50), "Type", Color.white);
+                symbols[i].preserveAspect = true;
+                pin.gameObject.SetActive(false);
+            }
         }
 
-        private static Text Line(Transform parent, string name, string content,
-            int size, Color color, float yFromTop, float height)
-        {
-            Text text = UiFactory.CreateLabel(parent, name, content, size, color, TextAnchor.MiddleCenter,
-                new Vector2(0f, yFromTop), new Vector2(600f, height));
-
-            RectTransform rect = text.rectTransform;
-            rect.anchorMin = new Vector2(0.5f, 1f);
-            rect.anchorMax = new Vector2(0.5f, 1f);
-            rect.pivot = new Vector2(0.5f, 1f);
-            rect.anchoredPosition = new Vector2(0f, yFromTop);
-            return text;
-        }
-
-        private void MakeButton(Transform parent, string label, Vector2 position, Action onClick)
+        private static Button MakeButton(Transform parent, string label, Vector2 position, float width,
+            Action onClick, bool primary = false)
         {
             RectTransform rect = UiFactory.CreateRect(
                 parent, label,
                 new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                position, new Vector2(210f, 50f));
+                position, new Vector2(width, primary ? 54f : 48f));
 
-            Image background = UiFactory.CreateImage(rect, "Bg", ButtonColor, true);
+            Image background = UiFactory.Rounded(rect, "Bg", Color.white);
             background.raycastTarget = true;
 
             var button = rect.gameObject.AddComponent<Button>();
             button.targetGraphic = background;
+            var fill = primary ? UiFactory.Gold : UiFactory.Slate;
+            var colors = button.colors;
+            colors.normalColor = fill;
+            colors.highlightedColor = Color.Lerp(fill, Color.white, .16f);
+            colors.pressedColor = Color.Lerp(fill, Color.black, .22f);
+            colors.selectedColor = Color.Lerp(fill, Color.white, .10f);
+            button.colors = colors;
             button.onClick.AddListener(() => onClick());
 
-            Text text = UiFactory.CreateLabel(rect, "Text", label, 20, TextMain, TextAnchor.MiddleCenter,
-                Vector2.zero, new Vector2(210f, 50f));
+            Text text = UiFactory.CreateLabel(rect, "Text", label, primary ? UiFactory.ButtonSize : UiFactory.BodySize,
+                primary ? UiFactory.Navy : UiFactory.Paper, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+            if (primary) text.fontStyle = FontStyle.Bold;
             RectTransform textRect = text.rectTransform;
             textRect.anchorMin = Vector2.zero;
             textRect.anchorMax = Vector2.one;
             textRect.offsetMin = Vector2.zero;
             textRect.offsetMax = Vector2.zero;
+            return button;
         }
 
-        public void Show(BigInteger total, int target, bool success, BigInteger bestScore, int bestTurn)
+        internal void Show(TowerRun run, PlanetMeshBuilder board, PlanetSpin turntable,
+            Camera camera, PlanetArtPresentation presentation)
         {
-            _total.text = $"总分  {total}";
-            _target.text = $"目标  {target}";
-            _verdict.text = success ? "达标 ✓" : "未达标";
-            _verdict.color = success ? Win : Lose;
-            _best.text = $"最高单回合 {bestScore}（第 {bestTurn} 回合）";
+            planet = board;
+            spin = turntable;
+            cameraRef = camera;
+            art = presentation;
+            var history = run.State.History;
+            record = null;
+            foreach (var turn in history)
+                if (record == null || turn.Score > record.Score ||
+                    (turn.Score == record.Score && record.PlacedCells.Count == 0 && turn.PlacedCells.Count > 0))
+                    record = turn;
 
-            _root.SetActive(true);
-            _root.transform.SetAsLastSibling();
+            total.text = run.State.TotalScore.ToString();
+            target.text = $"目标  {run.State.TargetScore} 分";
+            verdict.text = run.IsSuccess ? "达标" : "未达标";
+            verdict.color = run.IsSuccess ? Mint : new Color32(250, 168, 134, 255);
+            rounds.text = $"共 {history.Count} 回合";
+            best.text = record == null ? "暂无回合记录" : $"最佳回合    第 {record.TurnIndex+1} 回合   ·   {record.Score} 分";
+            review.interactable = record != null && record.PlacedCells.Count > 0 && spin && planet && cameraRef;
+            reviewCaption.text = "回看最佳回合";
+
+            while (bars.Count < history.Count)
+                bars.Add(UiFactory.Rounded(Area(plot, "Turn "+(bars.Count+1), 0, 0, 1, 1), "Fill", Mint));
+            float step = plot.rect.width / Mathf.Max(1, history.Count);
+            for (int i = 0; i < bars.Count; i++)
+            {
+                var bar = bars[i];
+                bar.transform.parent.gameObject.SetActive(i < history.Count);
+                if (i >= history.Count) continue;
+                var r = (RectTransform)bar.transform.parent;
+                float ratio = record.Score > 0 ? (float)(history[i].Score*1000/record.Score) / 1000f : 0;
+                float height = Mathf.Max(4, ratio*plot.rect.height);
+                r.sizeDelta = new Vector2(Mathf.Max(2, step-6), height);
+                r.anchoredPosition = new Vector2(i*step+3, height-plot.rect.height);
+                bar.color = history[i] == record ? Gold : Color.Lerp(UiFactory.Slate, Mint, .4f+.6f*ratio);
+            }
+            intro = 0;
+            gameObject.SetActive(true);
+            DrawPanel();
+        }
+
+        private void DrawPanel()
+        {
+            float t = Mathf.SmoothStep(0, 1, (intro-.16f)/.58f);
+            layer.alpha = t;
+            layer.interactable = layer.blocksRaycasts = t >= .95f;
+            panel.anchoredPosition = new Vector2(-86+106*(1-t), 0);
+        }
+
+        internal void FinishIntro()
+        {
+            intro = 1;
+            DrawPanel();
+        }
+
+        internal void Review()
+        {
+            if (!review.interactable) return;
+            StopReview();
+            FinishIntro();
+            spin.FocusFace(record.Face, cameraRef);
+            revisit = 0;
+            reviewCaption.text = "重新查看落点";
+        }
+
+        private void LateUpdate()
+        {
+            if (intro < 1)
+            {
+                intro += Time.deltaTime;
+                DrawPanel();
+            }
+            if (revisit < 0 || spin.IsTransitioning || Time.deltaTime <= 0) return;
+            revisit += Time.deltaTime;
+            if (revisit > 4.8f) { StopReview(); return; }
+            float fade = Mathf.Clamp01((4.8f-revisit)/.35f);
+            int count = Mathf.Min(record.PlacedCells.Count, pins.Length);
+            for (int i = 0; i < count; i++)
+            {
+                float t = revisit - .46f*i;
+                if (t < 0) continue;
+                int cell = record.PlacedCells[i];
+                float scale = Mathf.SmoothStep(0, 1, t/.17f) * fade;
+                lights[cell] = scale * (.72f + 1.4f * Mathf.Clamp01(1-t/.55f));
+                Vector3 direction = PlanetBuildingSurface.CellDirection(cell);
+                var world = planet.transform.TransformPoint(direction * (planet.radius * 1.18f));
+                Vector2 screen = cameraRef.WorldToScreenPoint(world);
+                RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform,
+                    screen, null, out var local);
+                var pin = pins[i];
+                if (!pin.gameObject.activeSelf)
+                {
+                    if (art && i < record.PlacedValues.Count) symbols[i].sprite = art.BuildingIcon(record.PlacedValues[i]);
+                    symbols[i].enabled = symbols[i].sprite != null;
+                    pin.gameObject.SetActive(true);
+                }
+                pin.anchoredPosition = local;
+                pin.localScale = Vector3.one * scale;
+            }
+            if (art) art.ReviewLights(lights);
+        }
+
+        private void StopReview()
+        {
+            if (revisit < 0) return;
+            revisit = -1;
+            Array.Clear(lights, 0, lights.Length);
+            if (art) art.ReviewLights(lights);
+            foreach (var pin in pins) pin.gameObject.SetActive(false);
+            reviewCaption.text = "回看最佳回合";
+        }
+
+        internal void Restore()
+        {
+            FinishIntro();
+            gameObject.SetActive(true);
         }
 
         public void Hide()
         {
-            if (_root != null) _root.SetActive(false);
+            StopReview();
+            gameObject.SetActive(false);
         }
     }
 }

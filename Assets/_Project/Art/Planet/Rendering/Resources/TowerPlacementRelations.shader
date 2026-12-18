@@ -1,5 +1,6 @@
 Shader "Tower/Placement Relations"
 {
+    Properties { _Markers ("Harbor marks", 2D) = "white" {} }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent+15" "RenderType"="Transparent" }
@@ -15,19 +16,20 @@ Shader "Tower/Placement Relations"
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            TEXTURE2D(_Markers);
+            SAMPLER(sampler_Markers);
             CBUFFER_START(UnityPerMaterial)
-                float4 _Edges;
-                float4 _Corners;
                 float _Motion;
+                float _Age;
             CBUFFER_END
 
             struct Varyings
             {
                 float4 pos : SV_POSITION;
-                float2 uv : TEXCOORD0;
+                float3 uv : TEXCOORD0;
             };
 
-            Varyings vert(float3 pos : POSITION, float2 uv : TEXCOORD0)
+            Varyings vert(float3 pos : POSITION, float3 uv : TEXCOORD0)
             {
                 Varyings o;
                 o.pos = TransformObjectToHClip(pos);
@@ -35,69 +37,46 @@ Shader "Tower/Placement Relations"
                 return o;
             }
 
-            float segment(float2 p, float2 a, float2 b)
+            half4 harborMark(float3 uv)
             {
-                float2 v = b - a;
-                return length(p - a - v * saturate(dot(p-a,v) / dot(v,v)));
-            }
-
-            // The far-side pointer is a screen-facing quad, separate from the water patch.
-            half4 directionBadge(float2 p)
-            {
-                p.y = abs(p.y);
-                float d = min(segment(p, float2(.67,0), float2(.11,.52)),
-                              segment(p, float2(.04,0), float2(-.52,.52)));
-                float aa = max(fwidth(d), .03);
-                float core = 1 - smoothstep(.115 - aa * .5, .115 + aa * .5, d);
-                float ink = 1 - smoothstep(.21 - aa * .5, .21 + aa * .5, d);
-                return half4(lerp(float3(.105,.038,.01),float3(1.4,.78,.08),core),ink);
-            }
-
-            float mark(float2 p, float mode, bool dotted, float size, out float pulse)
-            {
-                pulse = 0;
-                if (mode == 0) return 2;
-                float start = lerp(.63, .46, _Motion);
-                float t = saturate((.98 - p.x) / (.98 - start));
-                pulse = _Motion * pow(saturate(1 - abs(frac(_Time.y * 1.35 - t * .62) - .5) * 3), 2);
-                if (dotted)
+                // Top row: jetty and buoy. Bottom left: far-side direction.
+                float2 tile = float2(uv.z > 1.5 && uv.z < 2.5, uv.z < 2.5);
+                float2 p = uv.xy * 2 - 1;
+                float age = _Age;
+                half4 icon = SAMPLE_TEXTURE2D(_Markers, sampler_Markers, (tile + clamp(uv.xy, .02, .98)) * .5);
+                if (uv.z < 2.5)
                 {
-                    float stepSize = (.92 - start) / 3;
-                    float x = min(3, floor(max(0, (p.x - start) / stepSize) + .5));
-                    return length(float2(p.x - start - x * stepSize,p.y)) - size * 1.13;
+                    float cycle = frac(age / 2.8);
+                    float d = length(float2(p.x, p.y + .11 - .17 * cycle));
+                    float aa = max(.015, fwidth(d));
+                    half arc = (1 - smoothstep(.015, .024 + aa, abs(d - .48)))
+                             * (1 - smoothstep(.19, .36, abs(p.x))) * step(p.y, -.32)
+                             * sin(cycle * PI) * _Motion;
+                    half glow = saturate(1 - length((p - float2(0,.17)) * float2(.94, 1.14)));
+                    half halo = glow * glow * .55;
+                    half overlay = max(arc, halo) * (1 - icon.a);
+                    half3 tint = lerp(half3(1,.54,.09), half3(1,.94,.72), arc);
+                    icon.rgb = (icon.rgb * icon.a + tint * overlay) / max(.001, icon.a + overlay);
+                    icon.a += overlay;
                 }
-                return segment(p,float2(start,0),float2(.99,0)) - size;
+                icon.a *= lerp(1, smoothstep(0, .14, age), _Motion);
+                return icon;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                if (i.uv.x > 2) return directionBadge(i.uv - float2(4, 0));
-                float2 p = i.uv;
-                float2 a = abs(p);
-                float2 dp = fwidth(p);
-                float pixel = clamp(max(dp.x,dp.y), .006, .028);
-                float border = abs(max(a.x,a.y) - .944);
-                float light = 0.5 + 0.5 * sin(_Time.y * 4);
-                float rim = 1 - smoothstep(.010, .010 + pixel, border);
-                float4 base = float4(.125, .66, 1, .14);
-                base = lerp(base, float4(.58, .97, 1, .72 + light * .23), rim);
-
-                float edgeMode = a.x > a.y ? (p.x < 0 ? _Edges.x : _Edges.y)
-                                           : (p.y < 0 ? _Edges.z : _Edges.w);
-                float cornerMode = p.y < 0 ? (p.x < 0 ? _Corners.x : _Corners.y)
-                                           : (p.x < 0 ? _Corners.z : _Corners.w);
-                float size = max(.025, pixel * 1.35);
-                float e, c;
-                float edge = mark(float2(max(a.x,a.y),min(a.x,a.y)), edgeMode, false, size, e);
-                float corner = mark(float2((a.x+a.y)*.5,(a.x-a.y)*.7071), cornerMode, true, size, c);
-                float d = min(edge,corner);
-                float pulse = edge < corner ? e : c;
-                float core = 1 - smoothstep(-pixel * .55, pixel * .55, d);
-                float key = 1 - smoothstep(.008, .008 + pixel, d);
-                float halo = 1 - smoothstep(.0, .079, d);
-                base = lerp(base, float4(1, .43, .035, .68), halo * .50);
-                base = lerp(base, float4(.23, .069, .009, .93), key);
-                return lerp(base, float4(1 + .6*pulse, .61 + .53*pulse, .055 + .39*pulse, 1), core);
+                if (i.uv.z > .5) return harborMark(i.uv);
+                float2 p = i.uv.xy;
+                float2 q = abs(p) - .84;
+                float d = length(max(q,0)) + min(max(q.x,q.y),0) - .114;
+                float aa = clamp(fwidth(d), .003, .06);
+                half rim = 1 - smoothstep(.014 - .5 * aa, .014 + .5 * aa, abs(d));
+                half shade = 1 - smoothstep(.012, .038 + aa, abs(d));
+                half4 water = half4(lerp(half3(.031,.17,.30), half3(.084,.51,.46), saturate(.61 - .48 * p.y)), .79);
+                // Cover the last-open-cell outline underneath the active preview.
+                water.a = lerp(water.a, .97, smoothstep(-.35, -.15, d)) * (1 - smoothstep(.0, aa, d));
+                water = lerp(water, half4(.018,.062,.095,.74), shade);
+                return lerp(water, half4(1,.91,.64,.96), rim);
             }
             ENDHLSL
         }

@@ -35,7 +35,6 @@ namespace Tower.Unity.View
 
         public IReadOnlyList<BuildingScoreOutlineFeature.Target> ScoreOutlineTargets => outlined;
         public IReadOnlyList<Mesh> ScoreHalos => visibleScoreHalos;
-        private float maxRoofHeight;
         private readonly DistrictRoofs districts;
 
         private Mesh seamMesh;
@@ -53,7 +52,6 @@ namespace Tower.Unity.View
             if (roofShader && roofShader.isSupported)
             {
                 districts = new DistrictRoofs(parent,radius,roofShader);
-                maxRoofHeight = Mathf.Max(maxRoofHeight,1.29f);
             }
             for (int f = 0; f < Board.FaceCount; f++)
             for (int x = 0; x <= Side + 1; x++)
@@ -67,7 +65,23 @@ namespace Tower.Unity.View
             }
         }
 
-        public void Place(int cellId, int type)
+        internal int OccupiedMask(int face)
+        {
+            int mask = 0;
+            for (int i = 0; i < Board.CellsPerFace; i++)
+                if (cells[face, 2 + (i%3)*GroupSize, 2 + (i/3)*GroupSize] != 0) mask |= 1 << i;
+            return mask;
+        }
+
+        internal bool PreviewDistrict(int cell, int type) => districts?.PreviewDistrict(cell, type) ?? false;
+        internal void HideDistrict() => districts?.HideDistrict();
+
+        internal Vector3 Chimney(int id, bool second = false) => districts?.Chimney(id, second) ?? Vector3.zero;
+        internal void SetFinale(float elapsed) => districts?.SetFinale(elapsed);
+        internal void ApplyLanding(float[] lift, float[] light, float[] phase) =>
+            districts?.ApplyLanding(lift, light, phase);
+
+        public void Place(int cellId, int type, float contactDelay = 0f)
         {
             ClearScoreSources();
             int f = (int)Board.FaceOf(cellId);
@@ -94,7 +108,7 @@ namespace Tower.Unity.View
 
             for (int face = 0; face < Board.FaceCount; face++)
                 if ((dirty & (1 << face)) != 0)
-                    RebuildFace(face);
+                    RebuildFace(face, Time.time + contactDelay);
             RebuildCoast();
             UpdateSeamMesh();
             districts?.Place(cellId,type);
@@ -158,12 +172,12 @@ namespace Tower.Unity.View
 
         private Mesh BuildScoreHalo(int cell)
         {
-            const int perimeterSegments = 48;
-            const int heightSegments = 5;
+            const int perimeterSegments = 80;
+            const int heightSegments = 10;
             const int stride = perimeterSegments + 1;
             const float halfCell = 1f / Board.CellsPerRow;
-            const float baseHeight = 1.015f;
-            float topHeight = maxRoofHeight + .14f;
+            // Sit just above the paving, then wrap down the exposed sides.
+            const float lip = 1.121f;
             float centerX = (Board.ColOf(cell) - 1) * 2f * halfCell;
             float centerZ = (Board.RowOf(cell) - 1) * 2f * halfCell;
             int face = (int)Board.FaceOf(cell);
@@ -179,10 +193,12 @@ namespace Tower.Unity.View
                 float angle = around * 2 * Mathf.PI;
                 var circle = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
                 Vector2 square = circle / Mathf.Max(Mathf.Abs(circle.x), Mathf.Abs(circle.y));
-                Vector2 offset = Vector2.Lerp(square, circle, 0.18f) * (halfCell * Mathf.Lerp(.94f, .98f, rise));
+                float reach = Mathf.Lerp(.77f, .998f, rise / .7f);
+                float height = Mathf.Lerp(lip, 1.022f, (rise - .7f) / .3f);
+                Vector2 offset = Vector2.Lerp(square, circle, .12f) * (halfCell * reach);
                 Vector3 direction = CubePoint(face, centerX + offset.x, centerZ + offset.y).normalized;
                 int index = row * stride + column;
-                vertices[index] = direction * (radius * Mathf.Lerp(baseHeight, topHeight, rise));
+                vertices[index] = direction * (radius * height);
                 uv[index] = new Vector2(around, rise);
 
                 if (row == heightSegments || column == perimeterSegments) continue;
@@ -291,7 +307,6 @@ namespace Tower.Unity.View
                         if (p.x > -.006f && p.x < 1.006f) p.x = Mathf.Clamp01(p.x);
                         if (p.z > -.006f && p.z < 1.006f) p.z = Mathf.Clamp01(p.z);
                     }
-                    if (pattern >= 16) maxRoofHeight = Mathf.Max(maxRoofHeight, Base + (1f + p.y) * Story);
                     Vector3 n = normalMatrix.MultiplyVector(normals[i]).normalized;
                     var tangent = tangents.Length == points.Length ? tangents[i] : new Vector4(1,0,0,1);
                     Vector3 t = affine.MultiplyVector(tangent).normalized;
@@ -312,7 +327,7 @@ namespace Tower.Unity.View
             for (int bits=1; bits<15; bits++) templates[bits]?.FitWaterline(bits,crossing);
         }
 
-        private void RebuildFace(int f)
+        private void RebuildFace(int f, float contactTime)
         {
             for (int x = 0; x <= Side; x++)
             for (int z = 0; z <= Side; z++)
@@ -323,7 +338,7 @@ namespace Tower.Unity.View
                 for (int y = 0; y < (districts == null ? 2 : 1); y++)
                 {
                     if (signatures[f,x,z,y] == signature) continue;
-                    if (y == 0) coastBirth[f,x,z] = Time.time;
+                    if (y == 0) coastBirth[f,x,z] = contactTime;
                     signatures[f,x,z,y] = signature;
                     Release(rendered[f,x,z,y]);
                     var template = templates[y == 0 ? bits : bits << 4];

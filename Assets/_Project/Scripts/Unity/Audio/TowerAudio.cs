@@ -120,6 +120,13 @@ namespace Tower.Unity.View
             if (clip) source.PlayOneShot(clip);
         }
 
+        // Each source owns one cue. Keep stacked ticks quieter than the next splash.
+        internal void PlayContribution(bool bonus, float volume)
+        {
+            var clip = library[(int)(bonus ? TowerAudioCue.ScoreBonus : TowerAudioCue.ScoreTick)];
+            if (clip) gameplay.PlayOneShot(clip, volume);
+        }
+
         internal void PlayScore(bool bonus)
         {
             var now = Time.unscaledTime;

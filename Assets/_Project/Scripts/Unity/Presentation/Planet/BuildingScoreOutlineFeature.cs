@@ -72,7 +72,6 @@ namespace Tower.Unity.View
         {
             private static readonly int SelectionId = Shader.PropertyToID("_ScoreOutlineSelection");
             private static readonly int RadiusId = Shader.PropertyToID("_ScorePlanetRadius");
-            private static readonly int ScreenParamsId = Shader.PropertyToID("_ScoreGlowScreen");
             private static readonly Vector4 FullTexture = new Vector4(1f, 1f, 0f, 0f);
 
             private readonly Material _material;
@@ -126,10 +125,6 @@ namespace Tower.Unity.View
                     }
 
                     CoreUtils.SetRenderTarget(cmd, renderer.cameraColorTargetHandle, ClearFlag.None);
-                    var descriptor = renderingData.cameraData.cameraTargetDescriptor;
-                    Vector3 center = camera.WorldToViewportPoint(state.Planet.position);
-                    cmd.SetGlobalVector(ScreenParamsId,
-                        new Vector4(descriptor.width, descriptor.height, center.x, center.y));
                     Blitter.BlitTexture(cmd, _mask, FullTexture, _material, 1);
                     foreach (Mesh halo in state.Halos)
                         cmd.DrawMesh(halo, state.Planet.localToWorldMatrix, _material, 0, 2, _properties);

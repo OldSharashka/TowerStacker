@@ -45,16 +45,33 @@ namespace Tower.Core
         public override string ToString() => $"{RuleId}+{Amount}@{SourceCellId}";
     }
 
+    /// <summary>同次结算中乘算前的来源，供演出使用。正式入账仍只取 Total。</summary>
+    public sealed class ScoreMultiplier
+    {
+        public readonly IReadOnlyList<ScoreContribution> Sources;
+        public readonly BigInteger Subtotal;
+        public readonly BigInteger Factor;
+
+        internal ScoreMultiplier(ScoreContribution[] sources, BigInteger subtotal, BigInteger factor)
+        {
+            Sources = sources;
+            Subtotal = subtotal;
+            Factor = factor;
+        }
+    }
+
     public sealed class ScoringResult
     {
         public readonly BigInteger Total;
+        public readonly ScoreMultiplier Multiplier;
         public readonly IReadOnlyList<ScoreContribution> Contributions;
         public readonly IReadOnlyList<string> TriggeredCardIds;
 
         public ScoringResult(BigInteger total, IReadOnlyList<ScoreContribution> contributions,
-            IReadOnlyList<string> triggeredCardIds = null)
+            IReadOnlyList<string> triggeredCardIds = null, ScoreMultiplier multiplier = null)
         {
             Total = total;
+            Multiplier = multiplier;
             Contributions = contributions;
             TriggeredCardIds = triggeredCardIds ?? Array.Empty<string>();
         }

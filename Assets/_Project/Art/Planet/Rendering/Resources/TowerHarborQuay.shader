@@ -8,18 +8,27 @@ Shader "Tower/Harbor Quay"
         {
             Cull Off
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/_Project/Art/Planet/Rendering/ShaderLibrary/HarborLight.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+            #include "TowerDeckMotion.hlsl"
             CBUFFER_START(UnityPerMaterial)
+                float _QuayCount;
+                float4 _QuayLower[54], _QuayUpper[54], _QuayCorners[54];
                 float _PlanetRadius;
             CBUFFER_END
             struct Out { float4 pos:SV_POSITION; float3 p:TEXCOORD0; };
             Out Vert(float3 p:POSITION)
             {
                 Out o;
-                o.pos = TransformObjectToHClip(p);
+                float3 travel = 0;
+                [loop] for (int j = 0; j < (int)_QuayCount; ++j)
+                    travel += DeckTravel(p, _PlanetRadius, _QuayLower[j], _QuayUpper[j], _QuayCorners[j]);
+                o.pos = TransformObjectToHClip(p + travel);
+                // Sample the dry stone at rest so mortar stays attached to the moving wall.
                 o.p = p / _PlanetRadius;
                 return o;
             }
@@ -40,6 +49,11 @@ Shader "Tower/Harbor Quay"
                 float joint = smoothstep(.416,.5,abs(frac(brick)-.5))*(1-saturate(fwidth(brick)));
                 rock *= 1-.13*max(mortar,joint);
                 rock *= .9+.12*dot(TransformObjectToWorldDir(d),float3(-.43,.84,-.36));
+                if (_TowerHarborLight.w > 0)
+                {
+                    float tilt = dot(TransformObjectToWorldDir(d),HarborKey(float3(0,1,0)));
+                    rock = HarborPaint(rock,tilt,tilt,0);
+                }
                 #if !defined(UNITY_COLORSPACE_GAMMA)
                     rock = SRGBToLinear(rock);
                 #endif

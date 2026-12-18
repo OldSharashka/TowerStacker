@@ -59,7 +59,7 @@ namespace Tower.Unity.View
                 float pitch = Mathf.Min(CardPitch, availableSpan / Mathf.Max(1, cards.Count - 1));
                 rect.anchoredPosition = new Vector2((i - (cards.Count - 1) * .5f) * pitch, -Height * .5f);
                 int level = run.EffectiveCardLevel(card.Id);
-                tile.Bind(card.Name, card.Kind, $"等级 {level}", card.Describe(level));
+                tile.Bind(CardCatalog.Find(card.Id), level);
             }
         }
 

@@ -49,7 +49,7 @@ namespace Tower.Unity.View
             side = (opposite[a,step]+sign)&3;
             int other = adjacent[b,(opposite[a,d]-sign)&3];
             return other!=next && adjacent[next,side]==other &&
-                   types[next]==types[a] && types[other]==types[b];
+                   LayoutType(next)==LayoutType(a) && LayoutType(other)==LayoutType(b);
         }
 
         bool Landmark(int a, int edge)
@@ -104,6 +104,7 @@ namespace Tower.Unity.View
         {
             public Vector3 origin, axisX, axisZ, normal, east, north;
             public Lot lot;
+            public bool orchard;
 
             public Vector2 Plan(int edge, float lateral, float depth)
             {
@@ -117,6 +118,7 @@ namespace Tower.Unity.View
         Frame Layout(int id)
         {
             Frame f = default;
+            f.orchard = LayoutType(id) == 2 && SecondPlan(Style(id));
             int face = (int)Board.FaceOf(id);
             f.origin = PlanetBuildingSurface.CubePoint(face, (Board.ColOf(id) - 1) * 2f / 3, (Board.RowOf(id) - 1) * 2f / 3);
             Vector3 center = PlanetBuildingSurface.CubePoint(face, 0, 0);
@@ -126,7 +128,7 @@ namespace Tower.Unity.View
             f.lot = (Lot)(Mathf.Abs(x) + Mathf.Abs(z));
             // Templates point to the right edge or the (+X,+Z) corner. Rotate
             // the axes, never the asymmetric lot outline, into that orientation.
-            int turn = turns[id];
+            int turn = LayoutTurn(id);
             if (f.lot != Lot.Centre)
             {
                 Vector3 reference = new Vector3(1, 0, f.lot == Lot.Corner ? 1 : 0);
@@ -145,7 +147,7 @@ namespace Tower.Unity.View
             // Reversing the order rotates the footprint on skewed corner lots.
             f.north = Vector3.ProjectOnPlane(b, f.normal).normalized;
             f.east = Vector3.ProjectOnPlane(Vector3.ProjectOnPlane(a, f.normal), f.north).normalized;
-            if (f.lot == Lot.Edge && (turns[id] & 1) != 0) f.north = -f.north;
+            if (f.lot == Lot.Edge && (LayoutTurn(id) & 1) != 0) f.north = -f.north;
             return f;
         }
 
@@ -195,6 +197,15 @@ namespace Tower.Unity.View
 
         static Vector3 V(Vector2 p,float h) => new Vector3(p.x,h,p.y);
 
+        // Adjacent lots use different tangent planes. Project the shared
+        // midpoint from cube space too, instead of averaging projected ends.
+        void EndStrip(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 mid, int color)
+        {
+            var start = (a+b)*.5f;
+            Quad(a,start,mid,d,color,1,1);
+            Quad(start,b,c,mid,color,1,1);
+        }
+
         void Ribbon(Frame f,int d,Entrance lane,float gate,float half,float reach,
                     float height,int color,float inset)
         {
@@ -217,8 +228,11 @@ namespace Tower.Unity.View
                 Vector2 p=Vector2.Lerp(start,end,t)+bend*(u-t);
                 Vector2 width=Vector2.Lerp(extent,last,u);
                 float y=Mathf.Lerp(height, height+(lane.horizontal ? 0 : .19f),u);
-                Quad(V(previous-prevWidth,previousHeight), V(previous+prevWidth,previousHeight),
-                     V(p+width,y), V(p-width,y),color,1,2);
+                var a=V(previous-prevWidth,previousHeight);
+                var b=V(previous+prevWidth,previousHeight);
+                if (i==9 && reach==.5f)
+                    EndStrip(a,b,V(rightEnd,y),V(left,y),V(f.Plan(d,gate,reach),y),color);
+                else Quad(a,b,V(p+width,y),V(p-width,y),color,1,2);
                 previousHeight=y;
                 previous=p;
                 prevWidth=width;
@@ -241,6 +255,9 @@ namespace Tower.Unity.View
             {
                 int n=adjacent[cell,d], other=types[n], reverse=opposite[cell,d];
                 bool same=other==type, mixed=other!=0 && !same;
+                // RefreshArea evaluates the lower-ID side for mixed frontages.
+                bool landmark = proposedCell < 0 ? features[cell,d] :
+                    mixed && (cell < n ? Landmark(cell,d) : Landmark(n,reverse));
                 var lane=Mouth(frame,d,type);
                 float gate=lane.offset;
                 Frame neighbour=default;
@@ -249,7 +266,7 @@ namespace Tower.Unity.View
                 {
                     neighbour=Layout(n);
                     mate=Mouth(neighbour,reverse,other);
-                    if (same || features[cell,d])
+                    if (same || landmark)
                     {
                         float w=frame.lot==Lot.Centre ? 2 : 1;
                         float v=neighbour.lot==Lot.Centre ? 2 : 1;
@@ -260,7 +277,7 @@ namespace Tower.Unity.View
                 if (type==3 || type==2)
                 {
                     bool primary=lane.horizontal;
-                    bool through=same || (mixed && (features[cell,d] || type==3));
+                    bool through=same || (mixed && (landmark || type==3));
                     // A secondary canal only branches at a real outlet. The centre
                     // plot also needs its existing feeder between the lower fields.
                     if (type==3 || primary || through || (lot==Lot.Centre && lane.anchor.x==51))
@@ -275,7 +292,7 @@ namespace Tower.Unity.View
                     if (type==1) Gallery(frame,gate);
                     if (type==2) MergeBeds(frame,neighbour,d,reverse,gate);
                 }
-                else if (mixed) Frontage(frame,d,other,gate,features[cell,d]);
+                else if (mixed) Frontage(frame,d,other,gate,landmark);
                 else Box(0,.014f,.483f,.95f,.018f,.019f,type==1 ? Steel : type==2 ? Jade : Clay);
                 Corner(d);
             }
@@ -291,6 +308,14 @@ namespace Tower.Unity.View
             new[] {new Rect(48,25,28,13), new Rect(48,41,27,16), new Rect(26,68,23,11)}
         };
 
+        // On an orchard corner the row of fruit trees sits inside the narrow
+        // edge. Both neighbours must test the same reduced field for merging.
+        static Rect Plot(Lot shape, int index, bool orchard)
+        {
+            if (shape == Lot.Corner && index == 0 && orchard) return new Rect(48,30,28,9);
+            return Beds[(int)shape][index];
+        }
+
         // A bed can extend through one outside boundary. Only matching banks
         // can merge; the irrigation outlet keeps its own clear interval.
         int joinedBeds;
@@ -304,7 +329,7 @@ namespace Tower.Unity.View
             for (int i=0;i<beds.Length;i++)
             {
                 bool useSide=f.lot==Lot.Centre ? i%2==0 : i!=2;
-                if (side==useSide && beds[i].Contains(p)) return i;
+                if (side==useSide && Plot(f.lot,i,f.orchard).Contains(p)) return i;
             }
             return -1;
         }
@@ -325,9 +350,10 @@ namespace Tower.Unity.View
             }
             if (best<3) return;
             joinedBeds |= 1<<bed;
-            Rect r=Beds[(int)lot][bed];
+            Rect r=Plot(lot,bed,secondPlan);
             float mid=(first+best*.5f-10)*.04f*sign, half=best*.02f;
-            Vector2 l=f.Plan(d,mid-half,.5f), h=f.Plan(d,mid+half,.5f);
+            Vector2 Last(float v) => f.Plan(d,mid+(2*v-1)*half,.5f);
+            Vector2 l=Last(0), h=Last(1);
             bool side=Mathf.Abs(h.y-l.y)>Mathf.Abs(h.x-l.x);
             Vector2 outAxis=side ? Vector2.right : Vector2.up;
             if (Vector2.Dot(outAxis,(l+h)*.5f-r.center)<0) outAxis=-outAxis;
@@ -342,7 +368,6 @@ namespace Tower.Unity.View
             // furrows. Do not leave either original rectangle under the splice.
             void Row(float a,float b,float y,int tint)
             {
-                Vector2 Last(float v) => Vector2.Lerp(l,h,v);
                 Vector2 First(float v) => start+diff*(2*v-1);
                 int count=Mathf.Max(3,Mathf.CeilToInt(length/6));
                 for (int i=0;i<count;i++)
@@ -353,15 +378,20 @@ namespace Tower.Unity.View
                         Vector2 p=Vector2.Lerp(First(v),Last(v),t);
                         return V(p,y);
                     }
-                    Quad(Point(a,i),Point(b,i),Point(b,i+1),Point(a,i+1),tint,1,2);
+                    if (i+1==count)
+                        EndStrip(Point(a,i),Point(b,i),V(Last(b),y),V(Last(a),y),V(Last((a+b)*.5f),y),tint);
+                    else Quad(Point(a,i),Point(b,i),Point(b,i+1),Point(a,i+1),tint,1,2);
                 }
             }
             Row(0,1,1.08f,0x795136);
             for (int j=0;j<rows;j++)
             {
+                float v = (j+.5f)/rows;
+                BeginRow(start+diff*(2*v-1), Last(v), j, rows, r.center, joined: true);
                 Row((j+.075f)/rows,(j+.925f)/rows,1.9f,CropColor(color,false));
                 Row((j+.27f)/rows,(j+.73f)/rows,2.24f,CropColor(color,true));
             }
+            growingRow = false;
         }
 
         void GrowRemainingBeds()

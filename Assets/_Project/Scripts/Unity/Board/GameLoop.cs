@@ -19,9 +19,13 @@ namespace Tower.Unity.View
         public Camera Cam;
         [SerializeField] private PlanetArtPresentation art;
         [SerializeField] private bool showStartMenu;
+        [Tooltip("开始页使用空海 A 版，关闭时展示独立的街区布局")]
+        [SerializeField] private bool emptySeaTitle;
+        private HarborFraming _framing;
 
         private TowerAudio _audio;
         private bool _quitting;
+        private bool _viewingPlanet;
 
         [Header("一局参数")]
         public ulong Seed = 20261110UL;
@@ -102,6 +106,8 @@ namespace Tower.Unity.View
         private string _message = string.Empty;
         private float _messageUntil;
 
+        private ScoreSequence _sequence;
+        private bool _batchPlacement;
         private float PopupLife => slowPopups ? 2f : 0.42f;
 
         private sealed class Floating
@@ -109,11 +115,14 @@ namespace Tower.Unity.View
             public GameObject Go;
             public TextMeshPro Text;
             public Vector3 Origin;
-            public float Age;
+            public float Start;
             public float Delay;
             public float Life = 0.8f;
             public Color BaseColor;
             public bool IsOrdinaryScore;
+            public HudView.ScoreTag Tag;
+            public float CueVolume;
+            public float Lane;
         }
 
         private void Start()
@@ -123,6 +132,7 @@ namespace Tower.Unity.View
             if (Spin == null) Spin = GetComponent<PlanetSpin>();
             if (Spin == null) Spin = gameObject.AddComponent<PlanetSpin>();   // 白盒期自动挂，省得手动配
             if (Cam == null) Cam = Camera.main;
+            _framing = new HarborFraming(Cam, Planet, Spin);
             _audio = GetComponent<TowerAudio>();
 
             RectTransform uiRoot = UiFactory.EnsureUiRoot();
@@ -136,11 +146,13 @@ namespace Tower.Unity.View
                 _tray.RerollClicked += OnRerollClicked;
                 _ghost = DragGhostView.Create(gameUiRoot);
                 _hud = HudView.Create(gameUiRoot);
-                _result = ResultPanelView.Create(gameUiRoot);
+                _result = ResultPanelView.Create(uiRoot);
+                _result.ReviewClicked += ReviewBest;
+                _result.ViewPlanetClicked += ViewPlanet;
                 _result.RestartSameClicked += RestartSameSeed;
                 _result.RestartNewClicked += RestartNewSeed;
 
-                _debug = DebugPanelView.Create(gameUiRoot, () => _audio?.PlayUi(TowerAudioCue.ButtonClick));
+                _debug = DebugPanelView.Create(uiRoot, () => _audio?.PlayUi(TowerAudioCue.ButtonClick));
                 _debug.ForceDieClicked += OnDebugForceDie;
                 _debug.SkipTurnClicked += OnDebugSkipTurn;
                 _debug.FillBoardClicked += OnDebugFillBoard;
@@ -151,19 +163,23 @@ namespace Tower.Unity.View
                 _debug.PopupDelta += OnDebugPopupDelta;
                 _debug.NetViewClicked += OnDebugToggleNet;
 
-                _net = NetView.Create(gameUiRoot);
+                _net = NetView.Create(uiRoot);
 
                 _cardBar = CardBarView.Create(gameUiRoot);
                 _cardChoice = CardChoiceView.Create(gameUiRoot);
                 _cardChoice.CardPicked += OnCardPicked;
 
                 _menu = new GameMenuView(uiRoot, StartFromMenu, () => SetSettingsOpen(true),
-                    () => SetSettingsOpen(false), QuitGame, _audio);
+                    () => SetSettingsOpen(false), QuitGame, ReturnToResult, _audio);
                 if (showStartMenu && AutoPlayTurns <= 0)
                 {
                     gameUiRoot.gameObject.SetActive(false);
                     _menu.ShowTitle();
-                    if (art != null) art.ShowTitle(Cam);
+                    if (art != null)
+                    {
+                        if (!emptySeaTitle) _framing.Title();
+                        art.ShowTitle(Cam, !emptySeaTitle);
+                    }
                     _audio?.ShowTitle();
                     return;
                 }
@@ -176,10 +192,13 @@ namespace Tower.Unity.View
 
         private void OnDestroy()
         {
+            _framing?.Restore();
             if (_timeScaleBeforeSettings.HasValue) Time.timeScale = _timeScaleBeforeSettings.Value;
             if (_tray != null) _tray.RerollClicked -= OnRerollClicked;
             if (_result != null)
             {
+                _result.ReviewClicked -= ReviewBest;
+                _result.ViewPlanetClicked -= ViewPlanet;
                 _result.RestartSameClicked -= RestartSameSeed;
                 _result.RestartNewClicked -= RestartNewSeed;
             }
@@ -218,7 +237,9 @@ namespace Tower.Unity.View
 
         public void NewRun()
         {
+            _framing?.Restore(enterGame: true);
             SetSettingsOpen(false);
+            _viewingPlanet = false;
             if (_gameUi) _gameUi.gameObject.SetActive(true);
             _menu?.ShowGame();
             UnsubscribeRun();
@@ -314,6 +335,7 @@ namespace Tower.Unity.View
 
         private void Update()
         {
+            _framing?.Tick();
             if (_run == null || _quitting) return;
             if (_timeScaleBeforeSettings.HasValue)
             {
@@ -321,10 +343,23 @@ namespace Tower.Unity.View
                 return;
             }
 
+            if (_viewingPlanet)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape)) ReturnToResult();
+                else HandlePointer();
+                return;
+            }
+
             TickPendingTurn();
+            if (_result != null && _result.IsVisible)
+            {
+                if (Input.GetKeyDown(KeyCode.Space)) FinishResultIntro();
+                HandleKeys();
+                return;
+            }
             HandlePointer();
             HandleKeys();
-            AnimateFloating(Time.deltaTime);
+            AnimateFloating();
             UpdateHudText();
             UpdateCardChoice();
             if (art != null)
@@ -377,7 +412,7 @@ namespace Tower.Unity.View
             }
 
             Vector2 mouse = Input.mousePosition;
-            if (_mode == PointerMode.None && OverControls(mouse))
+            if (_mode == PointerMode.None && (_viewingPlanet ? _menu.IsOverReturnButton(mouse) : OverControls(mouse)))
             {
                 ClearHover();
                 return;
@@ -403,7 +438,7 @@ namespace Tower.Unity.View
             }
 
             ZoomCamera(Input.mouseScrollDelta.y);
-            UpdateMouseHover(mouse);
+            if (!_viewingPlanet) UpdateMouseHover(mouse);
         }
 
         private void ZoomCamera(float scroll)
@@ -431,6 +466,13 @@ namespace Tower.Unity.View
             _sphereMoved = false;
             _dragDie = -1;
             _mode = PointerMode.None;
+
+            // 观赏时原来的卡牌、托盘和调试面板区域也可用来拖动星球。
+            if (_viewingPlanet)
+            {
+                _mode = PointerMode.SpherePress;
+                return;
+            }
 
             // 调试面板 / 展开图上的点击不参与转球与落子
             if ((_debug != null && _debug.Contains(mouse)) || (_net != null && _net.Contains(mouse))) return;
@@ -504,12 +546,8 @@ namespace Tower.Unity.View
 
             if (valid && cell >= 0)
             {
-                PlacementResult placed = PlaceAt(cell);
-                if (_ghost != null)
-                {
-                    if (placed != null && placed.Score.IsZero) _ghost.ShowZeroSuccess();
-                    else _ghost.Hide();
-                }
+                PlaceAt(cell);
+                if (_ghost != null) _ghost.Hide();
             }
             else
             {
@@ -528,6 +566,7 @@ namespace Tower.Unity.View
             if (_run.Phase != TurnPhase.Placing) return;
             if (_dragDie != _run.PlacedThisTurn) return;
 
+            ClearScoreSequence();
             _mode = PointerMode.Dragging;
             _audio?.PlayGame(TowerAudioCue.BuildingPickup);
 
@@ -566,14 +605,19 @@ namespace Tower.Unity.View
                 ClearHoverHighlight();
             }
 
+            // The 3D district takes the place of the tray image only over
+            // legal cells. Keep the image for invalid drops and the whitebox.
+            bool projected = valid && art != null && art.PreviewDistrict(cell, _run.Dice[_dragDie]);
             if (_ghost == null) return;
+            _ghost.gameObject.SetActive(!projected);
+            if (projected) return;
             _ghost.SetValid(valid || cell < 0);
             if (valid && art != null)
             {
                 Vector3 normal = art.transform.TransformDirection(PlanetBuildingSurface.CellDirection(cell));
                 Vector3 eye = Cam.transform.position - art.transform.position;
                 _ghost.ShowAtTarget(mouse, Cam.WorldToScreenPoint(art.transform.position),
-                    Vector3.Dot(normal, eye.normalized));
+                    Vector3.Dot(normal, eye.normalized), art);
             }
         }
 
@@ -689,16 +733,15 @@ namespace Tower.Unity.View
         // 落子 / 重掷
         // ------------------------------------------------------------------
 
-        private PlacementResult PlaceAt(int cellId)
+        private void PlaceAt(int cellId)
         {
             try
             {
-                return _run.Place(cellId);
+                _run.Place(cellId);
             }
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
             {
                 ShowMessage(ex.Message);
-                return null;
             }
         }
 
@@ -761,6 +804,18 @@ namespace Tower.Unity.View
         {
             if (_hud == null || _run == null) return;
 
+            // A new preview always takes priority over the previous receipt.
+            if (_sequence != null)
+            {
+                if (!_hoverValid && _mode != PointerMode.Dragging && _sequence.Tick(_hud, _cardBar, _audio))
+                {
+                    _hud.SetHint(string.Empty);
+                    _hud.SetMessage(string.Empty);
+                    return;
+                }
+                ClearScoreSequence();
+            }
+
             if (_run.HasPendingCardChoice)
             {
                 _hud.SetHint(string.Empty);
@@ -789,6 +844,14 @@ namespace Tower.Unity.View
 
             _hud.SetHint(hint);
             _hud.SetMessage(Time.unscaledTime < _messageUntil ? _message : string.Empty);
+        }
+
+        private void ClearScoreSequence()
+        {
+            if (_sequence == null) return;
+            _sequence = null;
+            _hud?.HideReceipt();
+            if (_dragScoreCell < 0) _cardBar?.HighlightTriggeredCards(null);
         }
 
         private BigInteger PreviewScoreFor(int cellId)
@@ -891,7 +954,7 @@ namespace Tower.Unity.View
             ClearHover();
 
             // 上一手飘字还没播完：画面先停在旧区域，TickPendingTurn 到点再转
-            if (_pendingKind == PendingKind.NextTurn) return;
+            if (_pendingKind == PendingKind.NextTurn || _batchPlacement && art) return;
 
             BeginTurnVisuals();
         }
@@ -903,6 +966,7 @@ namespace Tower.Unity.View
             if (Planet != null) Planet.HighlightRegion(_run.CurrentFace);
             if (art != null) art.HighlightRegion(_run.CurrentFace, _run.State.Faces[(int)_run.CurrentFace]);
             if (Spin != null) Spin.FocusFace(_run.CurrentFace, Cam);
+            if (art) art.SetLightingRound(_run.State.RoundIndex, Spin);
 
             if (_run.State.TurnIndex > 0)
                 _audio?.PlayGame(TowerAudioCue.TurnTransition);
@@ -921,30 +985,56 @@ namespace Tower.Unity.View
                 Planet.HighlightRegion(_run.CurrentFace);
             }
 
-            _audio?.PlayGame(TowerAudioCue.BuildingPlace);
-            if (art != null) art.Place(result);
-            RefreshTray();
-            // 逐个邻居跳出得分：顺序由 Core 给出（固定），间隔 0.05s
-            // 注意：不在落子格上再弹「本手合计」——那一格本身不产分，弹了会被读成“这格也加分”。
-            float delay = 0f;
-            int count = result.Contributions.Count;
-            foreach (ScoreContribution contribution in result.Contributions)
+            ClearScoreSequence();
+            if (_batchPlacement && art != null)
             {
+                art.Place(result, 0f, animate: false);
+                return;
+            }
+            if (art != null && result.Score > 0 && result.Contributions.Count > 0)
+                _sequence = new ScoreSequence(result, popupInterval);
+
+            if (art != null) art.Place(result, _sequence?.Resolve ?? 0f);
+            else _audio?.PlayGame(TowerAudioCue.BuildingPlace);
+            RefreshTray();
+
+            // Keep multiplier inputs and the credited total separate. Whitebox retains final amounts.
+            var hits = _sequence?.Sources ?? result.Contributions;
+            int count = hits.Count;
+            float lead = art != null && count > 0 ? PlacementLanding.ScoreStart : 0f;
+            int localHits = 0;
+            foreach (var hit in hits)
+                if (hit.SourceCellId == result.CellId) localHits++;
+            int local = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var contribution = hits[i];
                 CellView source = Planet != null ? Planet.GetCell(contribution.SourceCellId) : null;
                 if (source == null || source.Face == null) continue;
-
                 bool fromCard = contribution.RuleId != null && contribution.RuleId.StartsWith("C.");
-                var origin = art != null && source.Label != null ? source.Label.transform.position : source.Face.bounds.center;
+                var origin = art ? PlanetBuildingSurface.CellDirection(contribution.SourceCellId) * (Planet.radius * 1.155f)
+                    : source.Face.bounds.center;
+                float lane = art && contribution.SourceCellId == result.CellId ? local++ - (localHits - 1) * .5f : 0;
+                float volume = 0;
+                if (_sequence != null)
+                {
+                    bool accent = i == count - 1 && _sequence.Level >= ScoreSequence.Tier.Ring;
+                    volume = (accent ? 1f : .74f) * Mathf.Min(1f, Mathf.Sqrt(3f / count));
+                }
                 SpawnFloating(origin, $"+{contribution.Amount}",
-                    fromCard ? new Color(0.88f, 0.66f, 1f) : new Color(1f, 0.93f, 0.65f), delay, !fromCard);
-                delay += popupInterval;
+                    fromCard ? new Color(.88f, .66f, 1f) : new Color(1f, .93f, .65f),
+                    _sequence?.HitAt(i) ?? i * popupInterval, !fromCard, volume, lane);
             }
 
             // 三颗都放完：等最后一次的 +N 播完，再切下一回合（或出结算）
             if (result.TurnCompleted)
             {
                 float lastStart = count > 0 ? (count - 1) * popupInterval : 0f;
-                float wait = lastStart + PopupLife + 0.08f;
+                float wait = lead + lastStart + PopupLife + 0.08f;
+                if (_sequence != null) wait = Mathf.Max(wait, _sequence.End + .045f);
+                // A fast third drop can be worth zero while the previous bonus is still playing.
+                foreach (var popup in _floatings)
+                    wait = Mathf.Max(wait, popup.Delay + popup.Life - (Time.time - popup.Start) + .08f);
                 if (wait < 0.2f) wait = 0.2f;
 
                 bool lastTurn = _run.State.TurnIndex + 1 >= _run.Settings.TurnsPerRun;
@@ -962,39 +1052,80 @@ namespace Tower.Unity.View
             ApplyRunEnd();
         }
 
+        private void FinishResultIntro()
+        {
+            _result.FinishIntro();
+            _framing?.Results(false);
+            art?.FinishFinale();
+        }
+
+        private void ReviewBest()
+        {
+            if (!_result.IsVisible || _timeScaleBeforeSettings.HasValue) return;
+            FinishResultIntro();
+            _result.Review();
+            _audio?.PlayUi(TowerAudioCue.ButtonClick);
+        }
+
+        private void ViewPlanet()
+        {
+            if (_run == null || !_run.IsFinished || !_result.IsVisible || _timeScaleBeforeSettings.HasValue) return;
+            CancelPointer();
+            ClearFloating();
+            _hud?.CloseHelp();
+            _viewingPlanet = true;
+            _debug?.SetVisible(false);
+            _net?.SetVisible(false);
+            _result.Hide();
+            Spin?.StopTransition();
+            _framing?.Observe();
+            art?.FinishFinale();
+            _gameUi.gameObject.SetActive(false);
+            _menu.ShowPlanetView(true);
+            _audio?.PlayUi(TowerAudioCue.ButtonClick);
+        }
+
+        private void ReturnToResult()
+        {
+            if (!_viewingPlanet) return;
+            CancelPointer();
+            _viewingPlanet = false;
+            _framing?.Results(false);
+            _result.Restore();
+            _menu.ShowPlanetView(false);
+            _audio?.PlayUi(TowerAudioCue.ButtonClick);
+        }
+
         private void ApplyRunEnd()
         {
             if (_run == null) return;
 
             if (_cardChoice != null) _cardChoice.Hide();
             if (Planet != null) Planet.HighlightRegion(null);
-            if (art != null) art.HideRegion();
+            if (art != null)
+            {
+                art.HideRegion();
+                // Debug fill can skip the intermediate face changes.
+                art.SetLightingRound(_run.State.RoundIndex, null);
+            }
             RefreshTray();
 
-            BigInteger bestScore = 0;
-            int bestTurn = 1;
-            foreach (TurnRecord record in _run.State.History)
-            {
-                if (record.Score > bestScore)
-                {
-                    bestScore = record.Score;
-                    bestTurn = record.TurnIndex + 1;
-                }
-            }
-
             _audio?.PlayResult(_run.IsSuccess);
-            if (_result != null)
-            {
-                _result.Show(_run.State.TotalScore, _run.State.TargetScore, _run.IsSuccess, bestScore, bestTurn);
-            }
-
+            if (_result == null) return;
+            ClearFloating();
+            _debug?.SetVisible(false);
+            _net?.SetVisible(false);
+            _gameUi.gameObject.SetActive(false);
+            _framing?.Results(true);
+            art?.BeginFinale();
+            _result.Show(_run, Planet, Spin, Cam, art);
         }
 
         private void TickPendingTurn()
         {
             if (_pendingKind == PendingKind.None) return;
 
-            _pendingRemaining -= Time.unscaledDeltaTime;
+            _pendingRemaining -= Time.deltaTime;
             if (_pendingRemaining > 0f) return;
 
             PendingKind kind = _pendingKind;
@@ -1100,11 +1231,22 @@ namespace Tower.Unity.View
         // 飘字
         // ------------------------------------------------------------------
 
-        private void SpawnFloating(Vector3 worldPos, string text, Color color, float delay, bool isOrdinaryScore)
+        private void SpawnFloating(Vector3 worldPos, string text, Color color, float delay, bool isOrdinaryScore,
+            float volume, float lane)
         {
+            if (art && _hud)
+            {
+                var tag = _hud.GetTag(text, isOrdinaryScore);
+                _floatings.Add(new Floating
+                {
+                    Go = tag.Rect.gameObject, Tag = tag, Origin = worldPos, Start = Time.time,
+                    Delay = delay, Life = PopupLife, CueVolume = volume, Lane = lane,
+                    IsOrdinaryScore = isOrdinaryScore
+                });
+                return;
+            }
             var go = new GameObject("Fx");
             go.transform.position = worldPos;
-            if (art != null) go.transform.localScale = Vector3.one * art.WorldScale;
 
             var tmp = go.AddComponent<TextMeshPro>();
             if (Planet != null && Planet.font != null) tmp.font = Planet.font;
@@ -1127,6 +1269,7 @@ namespace Tower.Unity.View
                 Go = go,
                 Text = tmp,
                 Origin = worldPos,
+                Start = Time.time,
                 Delay = delay,
                 Life = PopupLife,
                 BaseColor = color,
@@ -1134,25 +1277,36 @@ namespace Tower.Unity.View
             });
         }
 
-        private void AnimateFloating(float dt)
+        private void AnimateFloating()
         {
             bool playScore = false;
             bool playBonus = false;
             for (int i = _floatings.Count - 1; i >= 0; i--)
             {
                 Floating f = _floatings[i];
-                f.Age += dt;
+                float age = Time.time - f.Start;
 
-                if (f.Age < f.Delay) continue;
+                if (age < f.Delay) continue;
 
-                float t = (f.Age - f.Delay) / f.Life;
+                float t = (age - f.Delay) / f.Life;
                 if (t >= 1f || f.Go == null)
                 {
-                    if (f.Go != null) Destroy(f.Go);
+                    RecycleFloating(f);
                     _floatings.RemoveAt(i);
                     continue;
                 }
 
+                if (f.Tag != null)
+                {
+                    if (!f.Go.activeSelf)
+                    {
+                        f.Go.SetActive(true);
+                        _audio?.PlayContribution(!f.IsOrdinaryScore, f.CueVolume);
+                    }
+                    Vector3 screen = Cam.WorldToScreenPoint(art.transform.TransformPoint(f.Origin));
+                    f.Tag.Animate(screen, f.Lane, t);
+                    continue;
+                }
                 if (!f.Text.enabled)
                 {
                     f.Text.enabled = true;
@@ -1162,8 +1316,9 @@ namespace Tower.Unity.View
 
                 // 「跳一下」：快速上浮 + 由大缩小 + 后段淡出
                 float pop = 1f - t;
-                float scale = art != null ? art.WorldScale : 1f;
-                f.Go.transform.position = f.Origin + Vector3.up * (scale * (0.18f * pop * pop + 0.06f * t));
+                const float scale = 1f;
+                Vector3 origin = f.Origin;
+                f.Go.transform.position = origin + Vector3.up * (scale * (0.18f * pop * pop + 0.06f * t));
                 f.Go.transform.localScale = Vector3.one * (scale * (0.75f + 0.55f * pop));
 
                 Color c = f.BaseColor;
@@ -1173,11 +1328,19 @@ namespace Tower.Unity.View
             if (playScore) _audio?.PlayScore(playBonus);
         }
 
+        private void RecycleFloating(Floating f)
+        {
+            if (!f.Go) return;
+            if (f.Tag != null) _hud.ReturnTag(f.Tag);
+            else Destroy(f.Go);
+        }
+
         private void ClearFloating()
         {
+            ClearScoreSequence();
             for (int i = 0; i < _floatings.Count; i++)
             {
-                if (_floatings[i].Go != null) Destroy(_floatings[i].Go);
+                RecycleFloating(_floatings[i]);
             }
             _floatings.Clear();
         }
@@ -1225,7 +1388,11 @@ namespace Tower.Unity.View
                 }
 
                 if (bestCell < 0) return;
-                _run.Place(bestCell);
+                // Debug fill runs many placements in one frame. Only the last one needs playback.
+                _batchPlacement = _run.State.TurnIndex + 1 < Math.Min(turns, _run.Settings.TurnsPerRun) ||
+                    _run.PlacedThisTurn + 1 < _run.Settings.DicePerTurn;
+                try { _run.Place(bestCell); }
+                finally { _batchPlacement = false; }
             }
         }
 

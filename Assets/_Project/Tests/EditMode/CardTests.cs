@@ -290,6 +290,48 @@ namespace Tower.Tests
         }
 
         [Test]
+        public void PresentationKeepsTheOriginalSourcesAndCreditsOnlyTheFinalScore()
+        {
+            TowerRun run = NewRun(true);
+            run.Start();
+            var cards = Cards(CardCatalog.ThirdDoubleId, CardCatalog.EdgePlusId,
+                CardCatalog.ComboId, CardCatalog.MixedBlockId);
+            cards[0].Upgrade();
+            cards[1].Upgrade();
+            ((List<ICardEffect>)run.OwnedCards).AddRange(cards);
+            int center = Board.CellId(run.CurrentFace, 1, 1);
+            run.State.Place(Board.CellId(run.CurrentFace, 0, 0), 2);
+            for (int i = 0; i < 3; i++) run.ForceDie(i, 1);
+            run.Place(Board.CellId(run.CurrentFace, 0, 1));
+            run.Place(Board.CellId(run.CurrentFace, 1, 0));
+            BigInteger before = run.State.TotalScore;
+            var preview = run.PreviewPlacement(center, includeCardActivations: true);
+            var placed = run.Place(center);
+            Assert.AreEqual(new BigInteger(39), placed.Score);
+            Assert.AreEqual(preview.Total, placed.Score);
+            Assert.AreEqual(before + placed.Score, run.State.TotalScore);
+            CollectionAssert.AreEqual(preview.TriggeredCardIds, placed.TriggeredCardIds);
+            Assert.AreEqual(new BigInteger(13), placed.Multiplier.Subtotal);
+            Assert.AreEqual(new BigInteger(3), placed.Multiplier.Factor);
+            Assert.AreEqual(4, placed.Multiplier.Sources.Count);
+            for (int i = 0; i < placed.Contributions.Count; i++)
+                Assert.AreEqual(placed.Multiplier.Sources[i].Amount * 3, placed.Contributions[i].Amount);
+        }
+
+        [Test]
+        public void NoMultiplierForZeroOrAnUntriggeredCard()
+        {
+            int center = Board.CellId(FaceId.Front, 1, 1);
+            var cards = Cards(CardCatalog.ThirdDoubleId);
+            var state = new RunState();
+            Assert.IsNull(ScoringPipeline.Evaluate(_topo, state, center, 1, 2, ScoringConfig.Default,
+                cards, includeCardActivations: true).Multiplier);
+            state.Place(Board.CellId(FaceId.Front, 1, 0), 1);
+            Assert.IsNull(ScoringPipeline.Evaluate(_topo, state, center, 1, 0, ScoringConfig.Default,
+                cards, includeCardActivations: true).Multiplier);
+        }
+
+        [Test]
         public void MixedBlock_RequiresBothBasicHitTypesAndPaysOnce()
         {
             var state = new RunState();
@@ -504,6 +546,9 @@ namespace Tower.Tests
             CollectionAssert.AreEquivalent(new[] { CardCatalog.EdgePlusId, CardCatalog.MixedBlockId,
                 CardCatalog.ThirdDoubleId, CardCatalog.ReinforcementId }, third.TriggeredCardIds);
             Assert.AreEqual(Score(state, cell, 1, cards, 2).Total, third.Total);
+            Assert.IsNull(first.Multiplier);
+            Assert.AreEqual(new BigInteger(3), third.Multiplier.Factor);
+            Assert.AreEqual(third.Total, third.Multiplier.Subtotal * third.Multiplier.Factor);
 
             ScoringResult empty = ScoringPipeline.Evaluate(_topo, new RunState(), cell, 1, 0,
                 ScoringConfig.Default, cards, includeCardActivations: true);

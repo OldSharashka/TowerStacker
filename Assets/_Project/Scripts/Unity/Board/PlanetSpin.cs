@@ -22,6 +22,8 @@ namespace Tower.Unity.View
         private bool _transitioning;
 
         public bool IsTransitioning => _transitioning;
+        internal float TransitionProgress => !_transitioning || transitionDuration <= 0f
+            ? 1f : Mathf.Clamp01(_elapsed / transitionDuration);
 
         private void Awake()
         {
@@ -72,12 +74,15 @@ namespace Tower.Unity.View
             }
         }
 
+        // Hand control to free observation even if a revisit has just started.
+        internal void StopTransition() => _transitioning = false;
+
         private void Update()
         {
             if (!_transitioning) return;
 
             _elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(transitionDuration <= 0f ? 1f : _elapsed / transitionDuration);
+            float t = TransitionProgress;
             float eased = 1f - (1f - t) * (1f - t);      // ease-out
 
             transform.rotation = Quaternion.Slerp(_startRotation, _targetRotation, eased);

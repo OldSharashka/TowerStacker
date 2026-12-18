@@ -22,15 +22,17 @@ namespace Tower.Unity.View
         private readonly Button startButton;
         private readonly Button settingsButton;
         private readonly Button resumeButton;
+        private readonly Button returnButton;
         private GameObject previousSelection;
 
         public GameMenuView(Transform uiRoot, UnityAction start, UnityAction openSettings,
-            UnityAction closeSettings, UnityAction quit, TowerAudio audio)
+            UnityAction closeSettings, UnityAction quit, UnityAction returnToResult, TowerAudio audio)
         {
             RectTransform root = CreateLayer(uiRoot, "Game Menu");
 
             titleScreen = CreateLayer(root, "Start Screen");
-            UiFactory.CreateImage(titleScreen, "Backdrop", new Color(.012f, .023f, .07f, .26f), true);
+            UiFactory.CreateImage(titleScreen, "Backdrop", new Color(.012f, .023f, .07f, .26f), true)
+                .gameObject.AddComponent<TitleBackdrop>();
 
             var title = Place(titleScreen, "Title", TopCenter, new Vector2(0, -116), new Vector2(900, 108));
             var titleText = AddLabel(title, "高塔堆叠者", 74, Ink);
@@ -49,6 +51,10 @@ namespace Tower.Unity.View
             var topRight = Vector2.one;
             settingsButton = MakeButton(root, "Settings Button", "设置", topRight, new Vector2(-84, -49),
                 new Vector2(120, 50), UiFactory.Navy, UiFactory.Paper, openSettings);
+
+            returnButton = MakeButton(root, "Return to Result", "返回结算", topRight, new Vector2(-106, -49),
+                new Vector2(164, 50), UiFactory.Navy, UiFactory.Paper, returnToResult);
+            returnButton.gameObject.SetActive(false);
 
             settingsScreen = CreateLayer(root, "Settings Screen");
             UiFactory.CreateImage(settingsScreen, "Backdrop", new Color(.012f, .023f, .07f, .70f), true);
@@ -81,8 +87,17 @@ namespace Tower.Unity.View
         {
             if (titleScreen.gameObject.activeSelf) Select(null);
             titleScreen.gameObject.SetActive(false);
-            settingsButton.gameObject.SetActive(true);
+            ShowPlanetView(false);
         }
+
+        public void ShowPlanetView(bool viewing)
+        {
+            settingsButton.gameObject.SetActive(!viewing);
+            returnButton.gameObject.SetActive(viewing);
+        }
+
+        public bool IsOverReturnButton(Vector2 mouse) =>
+            RectTransformUtility.RectangleContainsScreenPoint((RectTransform)returnButton.transform, mouse);
 
         public void ShowSettings(bool visible)
         {
@@ -162,7 +177,7 @@ namespace Tower.Unity.View
             colors.selectedColor = Color.Lerp(fill, Color.white, .10f);
             button.colors = colors;
             button.onClick.AddListener(action);
-            AddLabel(rect, label, name == "Settings Button" ? UiFactory.ButtonSize : 27, textColor).fontStyle = FontStyle.Bold;
+            AddLabel(rect, label, name == "Settings Button" || name == "Return to Result" ? UiFactory.ButtonSize : 27, textColor).fontStyle = FontStyle.Bold;
             return button;
         }
 

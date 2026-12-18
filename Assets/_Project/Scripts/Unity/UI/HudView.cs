@@ -77,8 +77,123 @@ namespace Tower.Unity.View
             rt.offsetMin = new Vector2(16,4);
             rt.offsetMax = new Vector2(-16,-4);
             hint.horizontalOverflow = HorizontalWrapMode.Wrap;
+            BuildReceipt();
             UpdateStrip();
         }
+
+        // Fixed canvas size keeps the numbers readable at both zoom limits.
+        internal sealed class ScoreTag
+        {
+            internal readonly RectTransform Rect;
+            private readonly CanvasGroup group;
+            private readonly Text amount;
+            private readonly RectTransform root;
+
+            internal ScoreTag(RectTransform parent)
+            {
+                root = parent;
+                var center = new Vector2(.5f, .5f);
+                Rect = UiFactory.CreateRect(parent, "Source score", center, center, center, Vector2.zero, new Vector2(68, 46));
+                group = Rect.gameObject.AddComponent<CanvasGroup>();
+                group.blocksRaycasts = false;
+                group.interactable = false;
+                UiFactory.Rounded(Rect, "Ink", new Color32(16, 42, 62, 223));
+                amount = Label(Rect, "Amount", "", 32, UiFactory.Gold, 0, 0, 0, 0, TextAnchor.MiddleCenter);
+                amount.fontStyle = FontStyle.Bold;
+                var rt = amount.rectTransform;
+                rt.anchorMin = rt.anchorMax = rt.pivot = center;
+                rt.anchoredPosition = new Vector2(0, 2);
+            }
+
+            internal void Bind(string text, bool ordinary)
+            {
+                amount.text = text;
+                amount.color = ordinary ? new Color32(255, 224, 146, 255) : UiFactory.Mint;
+                Rect.sizeDelta = new Vector2(Mathf.Max(68, amount.preferredWidth + 20), 46);
+                Rect.gameObject.SetActive(false);
+            }
+
+            internal void Animate(Vector3 screen, float lane, float t)
+            {
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, null, out var point);
+                float rise = 1 - (1 - t) * (1 - t);
+                point += new Vector2(lane * 90, 12 + 62 * rise);
+                point.x = Mathf.Clamp(point.x, root.rect.xMin + 58, root.rect.xMax - 58);
+                point.y = Mathf.Clamp(point.y, root.rect.yMin + 225, root.rect.yMax - 210);
+                Rect.anchoredPosition = point;
+                Rect.localScale = Vector3.one * (1 + .13f * Mathf.Sin(Mathf.Clamp01(t * 2.4f) * Mathf.PI));
+                group.alpha = Mathf.Clamp01((1 - t) / .36f);
+            }
+        }
+
+        private readonly System.Collections.Generic.Stack<ScoreTag> tags = new();
+
+        internal ScoreTag GetTag(string text, bool ordinary)
+        {
+            var tag = tags.Count == 0 ? new ScoreTag((RectTransform)transform) : tags.Pop();
+            tag.Bind(text, ordinary);
+            return tag;
+        }
+
+        internal void ReturnTag(ScoreTag tag)
+        {
+            tag.Rect.gameObject.SetActive(false);
+            tags.Push(tag);
+        }
+
+
+        private CanvasGroup receipt;
+        private Text receiptLabel, receiptTotal;
+        private Image rim;
+
+        private void BuildReceipt()
+        {
+            var row = UiFactory.CreateRect(transform, "Placement score", Bottom, Bottom, Bottom,
+                new Vector2(0, DiceTrayView.TopOffset + 10), new Vector2(244, 62));
+            receipt = row.gameObject.AddComponent<CanvasGroup>();
+            receipt.blocksRaycasts = false;
+            receipt.interactable = false;
+            rim = UiFactory.Rounded(row, "Trim", UiFactory.Mint);
+            var fill = UiFactory.Rounded(row, "Ink", UiFactory.Navy).rectTransform;
+            fill.offsetMin = Vector2.one * 2;
+            fill.offsetMax = -Vector2.one * 2;
+            receiptLabel = Label(row, "Subtotal", "", 23, UiFactory.Paper, 0, 0, 0, 56, TextAnchor.MiddleCenter);
+            receiptTotal = Label(row, "Amount", "", 34, UiFactory.Gold, 0, 0, 0, 56, TextAnchor.MiddleCenter);
+            foreach (var text in new[] {receiptLabel, receiptTotal})
+            {
+                var rect = text.rectTransform;
+                rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            }
+            receiptTotal.fontStyle = FontStyle.Bold;
+            HideReceipt();
+        }
+
+        internal void SetReceipt(string label, string amount, bool multiply, bool final, ScoreSequence.Tier tier)
+        {
+            receipt.gameObject.SetActive(true);
+            receiptLabel.text = multiply && final ? label + "  =" : label;
+            receiptLabel.color = multiply ? UiFactory.Mint : UiFactory.Paper;
+            receiptLabel.fontSize = multiply ? 28 : 22;
+            receiptTotal.text = amount;
+            receiptTotal.fontSize = final ? (tier == ScoreSequence.Tier.Converge ? 40 : 34) : 29;
+            receiptTotal.color = final ? UiFactory.Gold : UiFactory.Paper;
+            rim.color = final && tier >= ScoreSequence.Tier.Spark ? UiFactory.Gold : UiFactory.Mint;
+            float left = receiptLabel.preferredWidth;
+            float right = receiptTotal.preferredWidth;
+            float gap = amount.Length > 0 ? 20 : 0;
+            receiptLabel.rectTransform.anchoredPosition = new Vector2(-(right + gap) * .5f, 2);
+            receiptTotal.rectTransform.anchoredPosition = new Vector2((left + gap) * .5f, 3);
+            ((RectTransform)receipt.transform).sizeDelta = new Vector2(Mathf.Max(232, left + gap + right + 60), 62);
+        }
+
+        internal void AnimateReceipt(float alpha, float scale)
+        {
+            receipt.alpha = alpha;
+            receiptTotal.transform.localScale = Vector3.one * scale;
+            receiptLabel.transform.localScale = receiptTotal.text.Length == 0 ? Vector3.one * scale : Vector3.one;
+        }
+
+        internal void HideReceipt() => receipt.gameObject.SetActive(false);
 
         private void SetHelp(bool open)
         {
@@ -109,7 +224,7 @@ namespace Tower.Unity.View
                     $"按 R 可整组重掷 {run.Settings.RerollsPerTurn} 次。铺满并达标即获胜。\n\n" +
                     $"同类贴边 +{run.Scoring.EdgeSamePoints}  ·  异类斜角 +{run.Scoring.DiagDiffPoints}\n" +
                     $"逐栋累计，跨面也算。每 {TowerRun.CardChoiceInterval} 回合选牌。\n\n" +
-                    "拖动星球旋转，滚轮缩放，N 查看展开图。\n按 Esc 取消拖动，空格加速计分。";
+                    "拖动星球旋转，滚轮缩放，N 查看展开图。\n按 Esc 取消拖动。每回合计分后自动换面。";
             }
             if (pending || run.IsFinished || run.HasPendingCardChoice) CloseHelp();
             int number = Mathf.Clamp(run.State.TurnIndex + (pending ? 0 : 1),1,run.Settings.TurnsPerRun);

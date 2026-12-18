@@ -22,35 +22,66 @@ namespace Tower.Unity.View
         private Image _frame;
         private Image _triggerGlow;
         private Image _detailAccent;
-        private readonly Image[] _ornaments = new Image[2];
         private bool _hovered;
         private float _hoverAmount;
         private float _triggerScale;
 
+        private Image _icon;
+        private Image _gainPlate;
+        private Image _mark;
+        private Text _category;
+        private Text _level;
+        private Text _condition;
+        private Text _gain;
+        private string _example;
+        private string _boundId;
+        private System.Action<string> _hint;
+        private bool Compact => _hint == null;
+
         public static RuleCardView Create(Transform parent, string name, Vector2 anchor,
-            Vector2 position, float height, float detailOffset = 19f)
+            Vector2 position, float height, System.Action<string> hint = null)
         {
-            float width = height * CardAspect;
-            var size = new Vector2(width, height);
+            var size = new Vector2(height * CardAspect, height);
             RectTransform root = UiFactory.CreateRect(parent, name, anchor, anchor, Center, position, size);
             var card = root.gameObject.AddComponent<RuleCardView>();
+            card._hint = hint;
             UiFactory.CreateImage(root, "Hit Area", Color.clear, true);
-            card.Build(root, size, detailOffset);
+            card.Build(root, size);
             return card;
         }
 
-        public void Bind(string name, CardKind kind, string detailTitle, string detailBody)
+        public void Bind(CardDefinition card, int level, int current = 0)
         {
-            _name.text = name;
-            _detailTitle.text = detailTitle;
-            _detailBody.text = detailBody;
-
-            Color accent = KindColor(kind);
-            foreach (Image ornament in _ornaments) ornament.color = accent;
-            _detailAccent.color = accent;
+            if (_boundId != card.Id)
+            {
+                _boundId = card.Id;
+                _icon.sprite = Resources.Load<Sprite>("HarborCards/" + card.Id);
+                _icon.enabled = _icon.sprite != null;
+            }
+            Color accent = KindColor(card.Kind);
+            _name.text = card.Name;
+            _level.text = current > 0 ? $"Lv.{current} → {level}" : $"Lv.{level}";
+            _category.color = _mark.color = accent;
+            _mark.rectTransform.localRotation = Quaternion.Euler(0, 0,
+                card.Kind == CardKind.ModifyRule || card.Kind == CardKind.Multiply ? 45 : 0);
+            if (Compact)
+            {
+                _category.text = CardFaceText.Gain(card, level, current, true);
+                _detailTitle.text = $"{card.Name}　·　生效等级 {level}";
+                _detailBody.text = card.Describe(level);
+                _detailAccent.color = accent;
+            }
+            else
+            {
+                _category.text = CardFaceText.Category(card.Kind);
+                _condition.text = CardFaceText.Condition(card);
+                _gain.text = CardFaceText.Gain(card, level, current, false);
+                _gainPlate.color = accent;
+                _example = CardFaceText.Example(card, level);
+            }
         }
 
-        private void Build(RectTransform root, Vector2 size, float detailOffset)
+        private void Build(RectTransform root, Vector2 size)
         {
             _face = UiFactory.CreateRect(root, "Face", Center, Center, Center, Vector2.zero, size);
             RectTransform shadow = UiFactory.CreateRect(_face, "Shadow", Center, Center, Center,
@@ -61,26 +92,54 @@ namespace Tower.Unity.View
             _triggerGlow.rectTransform.offsetMax = Vector2.one * 4f;
             _triggerGlow.enabled = false;
             _frame = Rounded(_face, "Edge", Gold);
-            Image paper = Rounded(_face, "Paper", Paper);
-            paper.rectTransform.offsetMin = new Vector2(2f, 3f);
-            paper.rectTransform.offsetMax = new Vector2(-2f, -2f);
-
-            float padding = Mathf.Round(size.x * .11f);
-            float motif = Mathf.Round(size.x * .085f);
-            for (int i = 0; i < _ornaments.Length; i++)
+            void Layer(string key, Color tint, int inset)
             {
-                Vector2 corner = i == 0 ? Vector2.up : Vector2.right;
-                float direction = i == 0 ? 1f : -1f;
-                var rect = UiFactory.CreateRect(_face, $"Corner{i}", corner, corner, Center,
-                    new Vector2(padding * direction, -padding * direction), Vector2.one * motif);
-                rect.localRotation = Quaternion.Euler(0f, 0f, 45f);
-                _ornaments[i] = UiFactory.CreateImage(rect, "Diamond", Ink);
+                var edge = Rounded(_face, key, tint).rectTransform;
+                edge.offsetMin = Vector2.one * inset;
+                edge.offsetMax = -edge.offsetMin;
+            }
+            Layer("Border", new Color32(255,248,221,255), 2);
+            Layer("Inlay", new Color32(208,167,101,255), Compact ? 3 : 5);
+            Layer("Paper", new Color32(252,237,203,255), Compact ? 4 : 6);
+
+            // Positions in the local, top-left coordinate system of each face.
+            RectTransform Area(string key, float x, float y, float w, float h) =>
+                UiFactory.CreateRect(_face, key, Vector2.up, Vector2.up, Vector2.up,
+                    new Vector2(x, -y), new Vector2(w, h));
+            Text Line(string key, int font, float x, float y, float w, float h, TextAnchor align,
+                bool bold = true)
+            {
+                var label = Label(_face, key, font, Ink, align, new Vector2(x,-y), new Vector2(w,h));
+                label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+                label.resizeTextForBestFit = true;
+                label.resizeTextMaxSize = font;
+                label.resizeTextMinSize = 12;
+                return label;
+            }
+            var mark = Compact ? Area("Mark",9,14,7,7) : Area("Mark",18,19,9,9);
+            mark.pivot = Center;
+            mark.anchoredPosition += mark.sizeDelta * new Vector2(.5f,-.5f);
+            _mark = UiFactory.CreateImage(mark, "Ink", Ink);
+            var art = Compact ? Area("Art",2,25,size.x-4,67) : Area("Art",5,32,size.x-10,137);
+            _icon = UiFactory.CreateImage(art, "District", Color.white);
+            _icon.preserveAspect = true;
+
+            if (!Compact)
+            {
+                _category = Line("Category",16,33,10,86,27,TextAnchor.MiddleLeft);
+                _level = Line("Level",17,116,10,size.x-132,27,TextAnchor.MiddleRight);
+                _name = Line("Name",25,8,169,size.x-16,36,TextAnchor.MiddleCenter);
+                _condition = Line("Condition",17,10,201,size.x-20,44,TextAnchor.MiddleCenter,false);
+                _gainPlate = Rounded(Area("Effect",31,249,size.x-62,36),"Fill",Ink);
+                _gain = Line("Gain",22,36,247,size.x-72,36,TextAnchor.MiddleCenter);
+                _gain.color = new Color32(255,249,222,255);
+                return;
             }
 
-            int fontSize = Mathf.RoundToInt(size.x * .22f);
-            _name = Label(_face, "Name", fontSize, Ink, TextAnchor.MiddleCenter,
-                new Vector2(padding, -size.y * .22f), new Vector2(size.x - 2 * padding, size.y * .56f));
-            _name.fontStyle = FontStyle.Bold;
+            _category = Line("Value",16,19,5,34,24,TextAnchor.MiddleLeft);
+            _level = Line("Level",15,51,5,size.x-59,24,TextAnchor.MiddleRight);
+            _name = Line("Name",17,5,92,size.x-10,29,TextAnchor.MiddleCenter);
+            const float detailOffset = 19f;
 
             const float detailWidth = 322f;
             const float detailHeight = 106f;
@@ -116,13 +175,15 @@ namespace Tower.Unity.View
         public void OnPointerEnter(PointerEventData eventData)
         {
             _hovered = true;
-            _details.gameObject.SetActive(true);
+            if (Compact) _details.gameObject.SetActive(true);
+            else _hint(_example);
         }
 
         public void OnPointerExit(PointerEventData eventData)
         {
             _hovered = false;
-            _details.gameObject.SetActive(false);
+            if (Compact) _details.gameObject.SetActive(false);
+            else _hint(null);
         }
 
         private void OnDisable()
@@ -152,7 +213,7 @@ namespace Tower.Unity.View
         private void UpdateFaceTransform()
         {
             float eased = Mathf.SmoothStep(0f, 1f, _hoverAmount);
-            float scale = Mathf.Max(.13f * eased, _triggerScale);
+            float scale = Mathf.Max((Compact ? .13f : .065f) * eased, _triggerScale);
             _face.localScale = Vector3.one * (1f + scale);
             _face.anchoredPosition = new Vector2(0f, 4f * scale / .13f);
             _frame.color = Color.Lerp(Gold, new Color32(255, 248, 210, 255), eased);
@@ -174,10 +235,10 @@ namespace Tower.Unity.View
         {
             switch (kind)
             {
-                case CardKind.AddRule: return new Color32(80, 126, 120, 255);
-                case CardKind.Multiply: return new Color32(129, 88, 144, 255);
-                case CardKind.Support: return new Color32(174, 104, 70, 255);
-                default: return new Color32(78, 112, 157, 255);
+                case CardKind.AddRule: return new Color32(29, 102, 91, 255);
+                case CardKind.Multiply: return new Color32(149, 69, 33, 255);
+                case CardKind.Support: return new Color32(109, 67, 139, 255);
+                default: return new Color32(35, 88, 115, 255);
             }
         }
     }

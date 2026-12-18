@@ -257,6 +257,8 @@ Shader "PCGOcean_With_Outline"
 				return normal*sin(flowSin*PI)*amplitude;
 			}
             
+            #include "Assets/_Project/Art/Planet/Rendering/ShaderLibrary/HarborLight.hlsl"
+
             float WindHash(float3 cell)
             {
                 float3 q = frac(cell * float3(0.1031, 0.1030, 0.0973));
@@ -345,13 +347,29 @@ Shader "PCGOcean_With_Outline"
                 float u = lon - time * CurrentDrift;
                 float major = StreamNoise(float2(u * 12.0, lat * 8.6), 12.0, 10.7);
                 float minor = StreamNoise(float2((lon - time * CurrentRipple) * 24.0, lat * 23.0), 24.0, 22.5);
-                float field = 0.48 * major + 0.34 * minor + 0.18 * lane;
+                // Keep the large-scale current lanes dominant. Fine detail should
+                // break their edges gently without turning the ocean into wrinkles.
+                float field = 0.67 * major + 0.13 * minor + 0.20 * lane;
                 float swath = 0.25 * smoothstep(0.45,0.64,field) + 0.39 * smoothstep(0.548,0.58,field)
                             + 0.36 * smoothstep(0.643,0.68,field);
                 float2 cells = float2(32, 12);
                 float2 grid = float2(lon - time * CurrentFleck, lat) * cells;
                 float flecks = DriftFlecks(grid, pixel * cells.y, cells.x, time, sun);
-                return float2(swath * smoothstep(0.18, 0.64, lane), flecks * smoothstep(0.22,0.58,lane + 0.18 * major)) * awayFromPole;
+                // Keep the same broad current pattern in every time of day.
+                float day = _TowerHarborLight.x;
+                float broad = StreamNoise(float2((lon - time * CurrentDrift) * 5.0, lat * 4.6 + 13.7), 5.0, 61.3);
+                swath = lerp(swath, .27 * smoothstep(.34,.76,broad), .82);
+                flecks = lerp(flecks, flecks * .36, day);
+                if (day > 0)
+                {
+                    float2 glints = float2((lon-time*CurrentRipple)*59,lat*29) + 7.36;
+                    flecks += day * sun * .10 * DriftFlecks(glints,pixel*29,59,time*1.48,sun);
+                }
+                float fleckState = lerp(1.0,
+                    0.82 * _TowerHarborLight.x + 0.55 * _TowerHarborLight.y + 0.22 * _TowerHarborLight.z,
+                    step(.5, _TowerHarborLight.w));
+                return float2(swath * smoothstep(0.18, 0.64, lane),
+                    flecks * smoothstep(0.22,0.58,lane + 0.18 * major) * fleckState) * awayFromPole;
             }
 
             float3 OceanSlope(float3 p, float4 flowA, float4 flowB)
@@ -438,7 +456,12 @@ Shader "PCGOcean_With_Outline"
                     float3 disturbedWS = TransformObjectToWorldDir(sphereDir + slope);
                     float3 slopeWS = disturbedWS - srcNormalWS;
                     normalTS = normalize(float3(dot(slopeWS, tangentWS), dot(slopeWS, biTangentWS), 1));
-                    float strength = INSTANCE(_NormalStrength);
+                    // Color bands carry the visible motion. Keep normal-map distortion
+                    // restrained in all three states so it cannot read as surface folds.
+                    float3 timeWeights = _TowerHarborLight.xyz;
+                    float stateNormal = .24 * timeWeights.x + .11 * timeWeights.y + .06 * timeWeights.z;
+                    float normalState = lerp(1.0, stateNormal, step(.5, _TowerHarborLight.w));
+                    float strength = INSTANCE(_NormalStrength) * normalState;
                     normalWS = normalize(srcNormalWS + slopeWS * strength);
                     normalDelta = lerp(1, normalTS.z, strength);
                 #endif
@@ -446,7 +469,7 @@ Shader "PCGOcean_With_Outline"
             	float3 reflectDirWS = normalize(reflect(cameraDirWS,lerp(srcNormalWS,normalWS,INSTANCE(_ReflectionDistort))));
             	float3 lightPositionWS = i.positionWS+float3(normalWS.x,0,normalWS.z)*INSTANCE(_RefractionAmount);
             	Light light = GetMainLight(TransformWorldToShadowCoord(lightPositionWS),lightPositionWS,unity_ProbesOcclusion);
-				half3 lightDirWS=normalize(light.direction);
+				half3 lightDirWS=HarborKey(normalize(light.direction));
             	half3 lightCol=light.color;
             	
                 float eyeDepthUnder = RawToEyeDepth(SampleSceneDepth(screenUV));
@@ -474,7 +497,8 @@ Shader "PCGOcean_With_Outline"
                 float facing = saturate(dot(viewDirWS, srcNormalWS));
                 float ndh = saturate(dot(srcNormalWS, normalize(lightDirWS + viewDirWS)));
                 float sun = pow(ndh, INSTANCE(_SpecularAmount) * 1.6);
-                float2 current = SurfaceCurrent(sphereDir, i.fields, _Time.y * INSTANCE(_CurrentSpeed), sun);
+                float flowTime = _Time.y * INSTANCE(_CurrentSpeed) * lerp(1.0, 2.6, _TowerHarborLight.x);
+                float2 current = SurfaceCurrent(sphereDir, i.fields, flowTime, sun);
                 float shelf = smoothstep(0.32, 0.76, i.fields.x);
                 float3 water = deepSurfaceColor * float3(0.19,0.90,1.30);
                 water *= 0.79 + 0.33 * coastLight;
@@ -488,7 +512,38 @@ Shader "PCGOcean_With_Outline"
                 float3 riverCol = lerp(water, aboveSurfaceColor, fresnel * INSTANCE(_Color).a * normalDelta * 0.18);
                 float rippleLight = saturate(0.4 + dot(normalWS - srcNormalWS, lightDirWS) * 9.0);
                 riverCol += lightCol * sun * (0.001 + 0.006 * rippleLight) * INSTANCE(_SpecularStrength);
-                riverCol += float3(0.69, 0.98, 0.91) * current.y * smoothstep(0.12,0.55,facing) * INSTANCE(_FleckStrength);
+                if (_TowerHarborLight.w > 0)
+                {
+                    float3 w = _TowerHarborLight.xyz;
+                    float3 tint = float3(.80,1.57,1.23)*w.x + float3(1.52,.78,.77)*w.y
+                                + float3(.48,.30,.46)*w.z;
+                    // Keep dawn/night color shaping, but avoid tinting the whole dusk ocean.
+                    riverCol *= lerp(float3(1.0,1.0,1.0), tint, 1.0 - w.y);
+                    float gleam = pow(ndh,10) * (.34 + .66*rippleLight);
+                    float reflection = pow(ndh,4) * (.088+.28*current.x) + gleam * (.51+current.x);
+                    // Sunset reflection follows the light/view half-vector and is broken
+                    // by the broad moving currents, instead of forming a screen-space band.
+                    float3 halfVector = normalize(lightDirWS + viewDirWS);
+                    float sunsetSpec = pow(saturate(dot(normalWS, halfVector)), 12.0);
+                    float sunsetReflection = sunsetSpec * (.18 + .72 * current.x) + .12 * current.y * sunsetSpec;
+                    riverCol += w.y * float3(.52,.24,.09) * sunsetReflection;
+                    riverCol += w.y * float3(.010,.004,.001) * current.x * coastLight;
+                    riverCol += reflection * (float3(.24,.316,.27)*w.x
+                              + float3(.14,.30,.46)*w.z);
+                    riverCol += float3(.003,.005,.019)*w.z + float3(.005,.026,.067)*w.x;
+
+                    // Smooth broad sunlight underneath the moving glints.
+                    float shelfLight = shelf * (.36 + .64*coastLight);
+                    riverCol += w.x * float3(.006,.13,.062)*shelfLight;
+
+                    // Keep deep water dark. Let the shoals and existing currents catch the night glow.
+                    float grazing = 1.0 - facing;
+                    float scatter = grazing * grazing * (.64 + .36 * coastLight);
+                    float shallows = .38 * shelf + .62 * current.x * INSTANCE(_CurrentStrength);
+                    riverCol += w.z * (float3(.004,.29,.51) * scatter
+                                     + float3(.001,.105,.135) * shallows);
+                }
+                riverCol += (1-.48*_TowerHarborLight.z) * (1-.64*_TowerHarborLight.x) * float3(0.69, 0.98, 0.91) * current.y * smoothstep(0.12,0.55,facing) * INSTANCE(_FleckStrength);
 
 				#if _FOAM
             		float depthFoam= invlerp(INSTANCE(_FoamRangeEnd),INSTANCE(_FoamRange),eyeDepthOffset+max(normalTS.xy)*INSTANCE(_FoamDistort))*step(0,eyeDepthOffset);

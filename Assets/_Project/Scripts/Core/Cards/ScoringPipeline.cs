@@ -27,21 +27,34 @@ namespace Tower.Core
 
             var triggered = includeCardActivations ? new List<string>() : null;
 
+            ScoreContribution[] sources = null;
+            BigInteger subtotal = 0;
             if (cards != null)
             {
+                bool hasMultiplier = false;
                 bool hasReinforcement = false;
                 bool echoFirstPlacement = false;
                 foreach (ICardEffect card in cards)
                 {
+                    hasMultiplier |= card?.Kind == CardKind.Multiply;
                     hasReinforcement |= card?.Id == CardCatalog.ReinforcementId;
                     echoFirstPlacement |= dieIndex == 0 && card?.Id == CardCatalog.EchoId;
                 }
 
                 ApplyCards(cards, context, contributions, hasReinforcement, echoFirstPlacement, triggered, multiply: false);
+                if (includeCardActivations && hasMultiplier)
+                {
+                    subtotal = Sum(contributions);
+                    if (subtotal > 0) sources = contributions.ToArray();
+                }
                 ApplyCards(cards, context, contributions, hasReinforcement, echoFirstPlacement, triggered, multiply: true);
             }
 
-            return new ScoringResult(Sum(contributions), contributions, triggered);
+            BigInteger total = Sum(contributions);
+            ScoreMultiplier multiplier = null;
+            if (sources != null && total > subtotal && total % subtotal == 0)
+                multiplier = new ScoreMultiplier(sources, subtotal, total / subtotal);
+            return new ScoringResult(total, contributions, triggered, multiplier);
         }
 
         private static void ApplyCards(IReadOnlyList<ICardEffect> cards, PlacementContext context,

@@ -26,12 +26,14 @@ Shader "Tower/Building Score Uplight"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
+            float4 _TowerHarborLight;
             float4 _ScoreOutlineSelection;
             float _ScorePlanetRadius;
 
             struct MeshInput
             {
                 float3 positionOS : POSITION;
+                float4 detail : TEXCOORD0;
                 float2 moduleUV : TEXCOORD1;
             };
 
@@ -45,6 +47,9 @@ Shader "Tower/Building Score Uplight"
             MaskVaryings MaskVertex(MeshInput input)
             {
                 MaskVaryings output;
+                // Match the roof pass so hidden street lamps cannot cast a score mask.
+                if (input.detail.z >= 16 && _TowerHarborLight.y + _TowerHarborLight.z == 0)
+                    input.positionOS = 0;
                 output.positionCS = TransformObjectToHClip(input.positionOS);
                 output.moduleUV = input.moduleUV;
                 output.positionOS = input.positionOS;
@@ -63,22 +68,20 @@ Shader "Tower/Building Score Uplight"
                 float meshDepth = LinearEyeDepth(input.positionCS.z, _ZBufferParams);
                 clip(sceneDepth + 0.04 - meshDepth);
 
-                // Modules are curved in planet-local space. Radial height is their local upward direction.
+                // A multiplicative lift keeps the painted roof and wall colours.
                 float height = length(input.positionOS) / _ScorePlanetRadius - 1.0;
-                half aboveWater = smoothstep(-0.018, 0.018, height);
-                half uplight = aboveWater * (1 - smoothstep(0.035, 0.16, height));
-                return half4(uplight, 0, 0, 0);
+                return half4(smoothstep(-.015, .025, height), 0, 0, 0);
             }
             ENDHLSL
         }
 
         Pass
         {
-            Name "Warm Building Uplight"
+            Name "District light"
             ZTest Always
             ZWrite Off
             Cull Off
-            Blend One OneMinusSrcAlpha
+            Blend DstColor One
 
             HLSLPROGRAM
             #pragma vertex Vert
@@ -86,47 +89,17 @@ Shader "Tower/Building Score Uplight"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
-            float4 _ScoreGlowScreen;
-
-            half SampleBase(float2 uv)
-            {
-                return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).r;
-            }
-
             half4 GlowFragment(Varyings input) : SV_Target
             {
-                float2 uv = input.texcoord;
-                float2 size = _ScoreGlowScreen.xy;
-                float2 center = _ScoreGlowScreen.zw;
-                #if UNITY_UV_STARTS_AT_TOP
-                    center.y = 1 - center.y;
-                #endif
-
-                // Sample back toward the planet so the soft light extends away from each visible base.
-                float2 radial = (uv - center) * size;
-                float pixelScale = max(0.6, size.y / 1080.0);
-                float2 rise = radial / max(length(radial), size.y * 0.13) * pixelScale / size;
-                float2 side = float2(-rise.y * size.y, rise.x * size.x) / size;
-
-                half baseLight = SampleBase(uv);
-                half nearGlow = SampleBase(uv - rise * 3) * 0.34;
-                nearGlow += (SampleBase(uv - rise * 6 + side * 3) +
-                    SampleBase(uv - rise * 6 - side * 3)) * 0.14;
-                half farGlow = SampleBase(uv - rise * 11) * 0.16;
-                farGlow += (SampleBase(uv - rise * 17 + side * 5) +
-                    SampleBase(uv - rise * 17 - side * 5)) * 0.09;
-                farGlow += SampleBase(uv - rise * 24) * 0.04;
-
-                half opacity = saturate(baseLight * 0.65 + (nearGlow + farGlow) * (1 - baseLight) * 0.84);
-                half3 gold = lerp(half3(1, 0.64, 0.07), half3(1, 0.81, 0.23), baseLight);
-                return half4(gold * opacity, opacity);
+                half source = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, input.texcoord).r;
+                return half4(half3(.18,.16,.13) * source, 0);
             }
             ENDHLSL
         }
 
         Pass
         {
-            Name "Rising Building Halo"
+            Name "Warm quay rim"
             ZTest Always
             ZWrite Off
             Cull Off
@@ -168,25 +141,19 @@ Shader "Tower/Building Score Uplight"
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 float sceneDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float meshDepth = LinearEyeDepth(input.positionCS.z, _ZBufferParams);
-                half depthFade = smoothstep(0, 0.35, sceneDepth - meshDepth);
+                half depthFade = smoothstep(-.003, .024, sceneDepth - meshDepth);
 
                 float3 cameraOS = TransformWorldToObject(GetCameraPositionWS());
                 float3 radial = normalize(input.positionOS);
                 half visible = smoothstep(0.02, 0.22, dot(radial, normalize(cameraOS)) -
                     _ScorePlanetRadius / max(length(cameraOS), 0.001));
 
-                float rise = input.uv.y;
-                half baseFade = smoothstep(0, 0.18, rise);
-                half topFade = 1 - smoothstep(0.32, 0.91, rise);
-                // Fade the sides seen edge-on instead of projecting a hard wedge into the sky.
-                float3 area = cross(ddx(input.positionOS), ddy(input.positionOS));
-                float3 normalOS = area * rsqrt(max(1e-24, dot(area, area)));
-                half facing = abs(dot(normalOS, normalize(cameraOS - input.positionOS)));
-                visible *= smoothstep(0.02, 0.38, facing);
-                half shafts = 0.5 + 0.5 * cos(input.uv.x * 8 * TWO_PI);
-                half strength = baseFade * topFade * lerp(0.16, 0.40, shafts * shafts) * visible * depthFade;
-                half3 gold = lerp(half3(1, 0.64, 0.06), half3(1, 0.79, 0.22), rise);
-                return half4(gold * strength, strength * 0.72);
+                // Walk from the inner pavement over the lip and down the quay wall.
+                float distanceToLip = abs(input.uv.y - .61);
+                half band = 1 - smoothstep(0, .165, distanceToLip);
+                half spread = 1 - smoothstep(0, .39, distanceToLip);
+                half strength = (band * .34 + spread * .32) * visible * depthFade;
+                return half4(half3(1,.58,.115) * strength, strength * .66);
             }
             ENDHLSL
         }

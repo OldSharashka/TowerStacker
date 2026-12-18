@@ -12,6 +12,7 @@ Shader "Tower/Coastal Water"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/_Project/Art/Planet/Rendering/ShaderLibrary/HarborLight.hlsl"
 
 
             struct Input { float3 pos:POSITION; float4 ribbon:TEXCOORD0; float4 bank:TEXCOORD1; };
@@ -146,6 +147,9 @@ Shader "Tower/Coastal Water"
                 alpha = ring+alpha*(1-ring);
                 tint = lerp(tint,half3(.84,.98,.86),ring/max(.001,alpha));
                 alpha *= smoothstep(0,.14,facing)*(1-smoothstep(.92,1,d));
+                tint *= 1 + half3(.035,.19,.20)*_TowerHarborLight.x
+                          + half3(.09,-.16,-.33)*_TowerHarborLight.y
+                          - half3(.78,.49,.30)*_TowerHarborLight.z;
                 return half4(tint,alpha);
             }
             ENDHLSL

@@ -36,15 +36,20 @@ namespace Tower.Core
         public readonly BigInteger Score;
         public readonly IReadOnlyList<ScoreContribution> Contributions;
         public readonly bool TurnCompleted;
+        public readonly IReadOnlyList<string> TriggeredCardIds;
+        public readonly ScoreMultiplier Multiplier;
 
         public PlacementResult(int cellId, int value, BigInteger score,
-            IReadOnlyList<ScoreContribution> contributions, bool turnCompleted)
+            IReadOnlyList<ScoreContribution> contributions, bool turnCompleted,
+            IReadOnlyList<string> triggeredCardIds = null, ScoreMultiplier multiplier = null)
         {
             CellId = cellId;
             Value = value;
             Score = score;
             Contributions = contributions;
             TurnCompleted = turnCompleted;
+            TriggeredCardIds = triggeredCardIds ?? Array.Empty<string>();
+            Multiplier = multiplier;
         }
     }
 
@@ -323,7 +328,7 @@ namespace Tower.Core
 
             int dieIndex = PlacedThisTurn;
             int value = _dice[dieIndex];
-            ScoringResult scoring = EvaluatePlacement(cellId, value, dieIndex);
+            ScoringResult scoring = EvaluatePlacement(cellId, value, dieIndex, includeCardActivations: true);
 
             State.Place(cellId, value);
             State.TotalScore += scoring.Total;
@@ -344,7 +349,8 @@ namespace Tower.Core
             bool turnCompleted = PlacedThisTurn >= _dice.Length;
 
             var result = new PlacementResult(
-                cellId, value, scoring.Total, scoring.Contributions, turnCompleted);
+                cellId, value, scoring.Total, scoring.Contributions, turnCompleted,
+                scoring.TriggeredCardIds, scoring.Multiplier);
 
             Placed?.Invoke(result);
 

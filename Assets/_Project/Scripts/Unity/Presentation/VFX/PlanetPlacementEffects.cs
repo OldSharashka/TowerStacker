@@ -20,14 +20,15 @@ namespace Tower.Unity.View
         private readonly HashSet<FaceId> birdFaces = new();
         private readonly List<GameObject> birds = new();
         private int nextSplash;
-        private TowerAudio audio;
+        private Vector3 splashSize;
+        private TowerAudio towerAudio;
         private GameObject titleBirds;
         private Camera titleCamera;
         private float titleRadius;
         private float titleRippleRemaining;
         private bool titleRippleOnRight;
 
-        private void Awake() => audio = GetComponentInParent<TowerAudio>();
+        private void Awake() => towerAudio = GetComponentInParent<TowerAudio>();
 
         private void Start()
         {
@@ -38,6 +39,7 @@ namespace Tower.Unity.View
             {
                 var instance = Instantiate(splashPrefab, transform);
                 instance.transform.localScale *= SplashScale;
+                splashSize = instance.transform.localScale;
                 var root = instance.GetComponent<ParticleSystem>();
                 root.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 foreach (var particles in instance.GetComponentsInChildren<ParticleSystem>(true))
@@ -55,10 +57,10 @@ namespace Tower.Unity.View
             }
         }
 
-        public void Play(int cellId, Vector3 normal, float radius)
-        {
-            if (ripple) ripple.ActivateRipple(transform.TransformPoint(normal * radius), transform);
+        internal void PlayLandingSound() => towerAudio?.PlayGame(TowerAudioCue.BuildingPlace);
 
+        public void Play(int cellId, Vector3 normal, float radius, bool heavy = false)
+        {
             Vector3 tangent = Vector3.Cross(normal, Vector3.up);
             if (tangent.sqrMagnitude < .01f) tangent = Vector3.Cross(normal, Vector3.right);
 
@@ -67,6 +69,7 @@ namespace Tower.Unity.View
             {
                 nextSplash = (nextSplash + 1) % splashes.Length;
                 splash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                splash.transform.localScale = splashSize * (heavy ? 1.35f : 1f);
                 splash.transform.SetLocalPositionAndRotation(normal * radius, Quaternion.LookRotation(normal, tangent));
                 splash.gameObject.SetActive(true);
                 splash.Play(true);
@@ -77,7 +80,7 @@ namespace Tower.Unity.View
                 var bird = CreateBirds();
                 bird.transform.SetLocalPositionAndRotation(normal * radius * 1.32f, Quaternion.LookRotation(tangent, normal));
                 birds.Add(bird);
-                audio?.PlayGame(TowerAudioCue.BirdsTakeoff);
+                towerAudio?.PlayGame(TowerAudioCue.BirdsTakeoff);
             }
         }
 
@@ -94,10 +97,11 @@ namespace Tower.Unity.View
             return bird;
         }
 
-        public void ShowTitle(Camera camera, float radius)
+        public void ShowTitle(Camera camera, float radius, bool emptySea = true)
         {
             if (!camera) return;
-            titleCamera = camera;
+            // The full-screen rings would cross the buildings on the city menu.
+            titleCamera = emptySea ? camera : null;
             titleRadius = radius;
             titleRippleRemaining = .25f;
             titleRippleOnRight = false;
