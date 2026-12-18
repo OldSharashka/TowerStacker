@@ -26,7 +26,7 @@ namespace Tower.Unity.View
         private GameObject previousSelection;
 
         public GameMenuView(Transform uiRoot, UnityAction start, UnityAction openSettings,
-            UnityAction closeSettings, UnityAction quit, UnityAction returnToResult, TowerAudio audio)
+            UnityAction closeSettings, UnityAction quit, UnityAction returnToResult, TowerAudio audio, PlanetArtPresentation art)
         {
             RectTransform root = CreateLayer(uiRoot, "Game Menu");
 
@@ -58,14 +58,22 @@ namespace Tower.Unity.View
 
             settingsScreen = CreateLayer(root, "Settings Screen");
             UiFactory.CreateImage(settingsScreen, "Backdrop", new Color(.012f, .023f, .07f, .70f), true);
-            var panel = Place(settingsScreen, "Panel", Center, Vector2.zero, new Vector2(620, 400));
+            var panel = Place(settingsScreen, "Panel", Center, Vector2.zero, new Vector2(620, art ? 520 : 400));
             AddPanel(panel);
             AddLabel(Place(panel, "Title", TopCenter, new Vector2(0, -52), new Vector2(500, 60)), "设置", 42, Ink)
                 .fontStyle = FontStyle.Bold;
-            MakeVolumeSlider(panel, "Music", "音乐音量", 64, audio ? audio.MusicVolume : 1f,
+            MakeVolumeSlider(panel, "Music", "音乐音量", art ? 136 : 64, audio ? audio.MusicVolume : 1f,
                 audio ? audio.SetMusicVolume : null);
-            MakeVolumeSlider(panel, "Sound", "音效音量", -2, audio ? audio.EffectsVolume : 1f,
+            MakeVolumeSlider(panel, "Sound", "音效音量", art ? 74 : -2, audio ? audio.EffectsVolume : 1f,
                 audio ? audio.SetEffectsVolume : null);
+
+            if (art)
+            {
+                MakeChoice(panel, "Harbor Motion", "环境动态", 1, "开启", "关闭",
+                    art.HarborMotion, art.SetHarborMotion);
+                MakeChoice(panel, "Lighting", "光照模式", -76, "昼夜", "固定",
+                    !art.FixedLight, cycle => art.SetFixedLight(!cycle));
+            }
 
             resumeButton = MakeButton(panel, "Resume Game", "继续游戏", BottomCenter, new Vector2(-141, 62),
                 new Vector2(270, 60), Gold, DarkInk, closeSettings);
@@ -121,6 +129,44 @@ namespace Tower.Unity.View
         public bool IsOverSettingsButton(Vector2 mouse) =>
             settingsButton.gameObject.activeInHierarchy &&
             RectTransformUtility.RectangleContainsScreenPoint((RectTransform)settingsButton.transform, mouse);
+
+        private static void MakeChoice(Transform parent, string name, string title, float y,
+            string first, string second, bool selected, UnityAction<bool> changed)
+        {
+            var row = Place(parent, name, Center, new Vector2(0, y), new Vector2(520, 58));
+            AddLabel(Place(row, "Label", Center, new Vector2(-175, 0), new Vector2(170, 44)),
+                title, 24, Ink).alignment = TextAnchor.MiddleLeft;
+            var size = new Vector2(150, 50);
+            Button left = null, right = null;
+            left = MakeButton(row, "First", first, Center, new Vector2(22, 0), size,
+                Secondary, Ink, () => Choose(true));
+            right = MakeButton(row, "Second", second, Center, new Vector2(185, 0), size,
+                Secondary, Ink, () => Choose(false));
+            Paint(left, selected);
+            Paint(right, !selected);
+
+            void Choose(bool value)
+            {
+                if (selected == value) return;
+                selected = value;
+                Paint(left, value);
+                Paint(right, !value);
+                changed(value);
+            }
+
+            void Paint(Button button, bool active)
+            {
+                var text = button.GetComponentInChildren<Text>();
+                text.fontSize = 23;
+                text.color = active ? DarkInk : Ink;
+                var colors = button.colors;
+                var fill = active ? Gold : Secondary;
+                colors.normalColor = fill;
+                colors.selectedColor = colors.highlightedColor = Color.Lerp(fill, Color.white, .14f);
+                colors.pressedColor = Color.Lerp(fill, Color.black, .16f);
+                button.colors = colors;
+            }
+        }
 
         private static void MakeVolumeSlider(Transform parent, string name, string label, float y,
             float initialValue, UnityAction<float> onChanged)

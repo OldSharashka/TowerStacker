@@ -24,6 +24,7 @@ Shader "Tower/District Roof"
             TEXTURE2D(_HarborShade);
             SAMPLER(sampler_HarborShade);
             #include "TowerDeckMotion.hlsl"
+            float _TowerStillHarbor;
             CBUFFER_START(UnityPerMaterial)
                 float4 _DeckLower, _DeckUpper, _DeckCorners;
                 float _Finale;
@@ -96,7 +97,7 @@ Shader "Tower/District Roof"
                 // Stay in planet space. Wind travels across plots, but never
                 // displaces the roots or the common lip of a joined field.
                 float idle = radius > 0 ? smoothstep(.96,1.2,time) : 1;
-                if (role == 5 || role == 4)
+                if (_TowerStillHarbor < .5 && (role == 5 || role == 4))
                 {
                     float3 radial = normalize(v.pos);
                     float3 breeze = float3(.8,.28,-.56);
@@ -108,7 +109,7 @@ Shader "Tower/District Roof"
                     offset += tangent * (idle * tip * wave * length(v.pos) * (role == 5 ? .0055 : .009));
                     if (role == 5) o.action.z = idle * tip * wave;
                 }
-                if (role == 11)
+                if (_TowerStillHarbor < .5 && role == 11)
                 {
                     // Stationary hoist, increasing travel towards the fly. Same wind as the orchard.
                     float3 side = cross(axis, float3(.8,.28,-.56));

@@ -170,7 +170,7 @@ namespace Tower.Unity.View
                 _cardChoice.CardPicked += OnCardPicked;
 
                 _menu = new GameMenuView(uiRoot, StartFromMenu, () => SetSettingsOpen(true),
-                    () => SetSettingsOpen(false), QuitGame, ReturnToResult, _audio);
+                    () => SetSettingsOpen(false), QuitGame, ReturnToResult, _audio, art);
                 if (showStartMenu && AutoPlayTurns <= 0)
                 {
                     gameUiRoot.gameObject.SetActive(false);
@@ -306,7 +306,7 @@ namespace Tower.Unity.View
                 _timeScaleBeforeSettings = null;
                 _audio?.PauseGameplay(false);
                 _audio?.PlayUi(TowerAudioCue.SettingsClose);
-                if (_audio) PlayerPrefs.Save();
+                PlayerPrefs.Save();
             }
 
             _gameUi.blocksRaycasts = !open;

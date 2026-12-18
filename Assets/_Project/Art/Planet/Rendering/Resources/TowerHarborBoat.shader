@@ -35,12 +35,19 @@ Shader "Tower/Harbor Boat"
             {
                 float3 n = normalize(cross(ddx(i.world),ddy(i.world)));
                 float3 sun = HarborKey(normalize(float3(-.43,.84,-.36)));
+                // The double-sided cloth should catch light on the visible face.
+                float3 view = GetWorldSpaceNormalizeViewDir(i.world);
+                n *= dot(n,view) < 0 ? -1 : 1;
                 float d = dot(n,sun);
-                half3 c = i.tint.rgb * (.83+.17*d);
+                half3 c = i.tint.rgb * (.91+.14*d);
                 if (_TowerHarborLight.w > 0) c = HarborPaint(c,d,.7,0);
                 // Linen transmits a little skylight; keep the wake subdued after dark.
                 if (i.tint.a > .8) c = i.tint.rgb * (1-.32*_TowerHarborLight.z);
-                else if (i.tint.a > .1) c = lerp(c,i.tint.rgb,.29);
+                else if (i.tint.a > .1)
+                {
+                    half light = .82 + .24*saturate(.5 + .5*d);
+                    c = lerp(c,i.tint.rgb*light,.54);
+                }
                 #if !defined(UNITY_COLORSPACE_GAMMA)
                     c = SRGBToLinear(c);
                 #endif

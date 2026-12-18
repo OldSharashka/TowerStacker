@@ -35,6 +35,35 @@ namespace Tower.Unity.View
         [SerializeField] private HarborLighting.Preset lightingStudy = HarborLighting.Preset.Automatic;
         private readonly HarborLighting lighting = new HarborLighting();
 
+        private const string MotionKey = "TowerStacker.HarborMotion";
+        private const string FixedKey = "TowerStacker.FixedLight";
+        private static readonly int StillHarbor = Shader.PropertyToID("_TowerStillHarbor");
+        internal bool HarborMotion { get; private set; }
+        internal bool FixedLight { get; private set; }
+        private HarborLighting.Preset LightMode => FixedLight ? HarborLighting.Preset.Fixed : lightingStudy;
+
+        private void OnEnable()
+        {
+            HarborMotion = PlayerPrefs.GetInt(MotionKey, 1) != 0;
+            FixedLight = PlayerPrefs.GetInt(FixedKey, 0) != 0;
+            Shader.SetGlobalFloat(StillHarbor, HarborMotion ? 0 : 1);
+        }
+
+        internal void SetHarborMotion(bool enabled)
+        {
+            HarborMotion = enabled;
+            PlayerPrefs.SetInt(MotionKey, enabled ? 1 : 0);
+            Shader.SetGlobalFloat(StillHarbor, enabled ? 0 : 1);
+            if (!enabled) boats?.HideAll();
+        }
+
+        internal void SetFixedLight(bool fixedLight)
+        {
+            FixedLight = fixedLight;
+            PlayerPrefs.SetInt(FixedKey, fixedLight ? 1 : 0);
+            if (isActiveAndEnabled) lighting.Apply(LightMode, board ? board.transform : null);
+        }
+
         private void Awake()
         {
             surface = new PlanetBuildingSurface(transform,buildings,board.radius,useDistrictRoofs);
@@ -102,19 +131,19 @@ namespace Tower.Unity.View
         internal void SetLightingRound(int round, PlanetSpin spin)
         {
             lighting.SetRound(round, spin);
-            if (isActiveAndEnabled) lighting.Apply(lightingStudy, board ? board.transform : null);
+            if (isActiveAndEnabled) lighting.Apply(LightMode, board ? board.transform : null);
         }
 
         private void LateUpdate()
         {
-            lighting.Apply(lightingStudy, board ? board.transform : null);
+            lighting.Apply(LightMode, board ? board.transform : null);
             if (finale >= 0)
             {
                 finale += Time.deltaTime;
                 if (finale < 2.6f) surface.SetFinale(finale);
                 else FinishFinale();
             }
-            boats?.Tick();
+            if (HarborMotion) boats?.Tick();
             landing.Tick();
             shore?.UpdateImpact();
             if (scoreOutlineCamera) relations?.UpdateView(scoreOutlineCamera);
@@ -142,6 +171,8 @@ namespace Tower.Unity.View
 
         private void OnDisable()
         {
+            Shader.SetGlobalFloat(StillHarbor, 0);
+            boats?.HideAll();
             lighting.Restore();
             ClearScoreSources();
         }

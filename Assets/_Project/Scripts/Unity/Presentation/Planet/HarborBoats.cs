@@ -109,6 +109,16 @@ namespace Tower.Unity.View
             }
         }
 
+        // Keep the reserved face and routes current while animation is disabled.
+        internal void HideAll()
+        {
+            for (int f = 0; f < boats.Length; f++)
+            {
+                visibility[f] = 0;
+                if (boats[f]) boats[f].gameObject.SetActive(false);
+            }
+        }
+
         internal void Tick()
         {
             float time = Time.time;
@@ -152,7 +162,7 @@ namespace Tower.Unity.View
             var vertices = new List<Vector3>();
             var indices = new List<int>();
             var colors = new List<Color32>();
-            const int Wood = 0x9B4933, Deck = 0xEDAB5F, Ivory = 0xFFF1C8, Red = 0xE75035;
+            const int Wood = 0x642F27, Deck = 0xDE8A46, Ivory = 0xFFF4D5, Red = 0xFA4626;
             void Panel(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int color, byte kind = 0)
             {
                 int n = vertices.Count;
@@ -162,38 +172,69 @@ namespace Tower.Unity.View
                 indices.Add(n); indices.Add(n+1); indices.Add(n+2);
                 if (d != c) { indices.Add(n); indices.Add(n+2); indices.Add(n+3); }
             }
-            Vector3[] rail = { new(-17,13,-58), new(-26,12,-22), new(-23,12,25), new(0,19,73),
-                               new(23,12,25), new(26,12,-22), new(17,13,-58) };
-            Vector3 Keel(Vector3 p) => new(p.x*.68f, -10, p.z*.89f);
+            // A raised cap rail and recessed cockpit keep the hull readable from above.
+            Vector3[] rail = { new(-21,20,-67), new(-32,18,-30), new(-31,18,17), new(-21,21,50),
+                               new(0,27,83), new(21,21,50), new(31,18,17), new(32,18,-30), new(21,20,-67) };
+            Vector3 Inset(Vector3 p, float scale, float y) => new(p.x*scale, y, p.z*scale);
             for (int i = 0; i < rail.Length; i++)
             {
                 Vector3 a = rail[i], b = rail[(i+1)%rail.Length];
-                Vector3 c = Vector3.Lerp(b, Keel(b), .29f), d = Vector3.Lerp(a, Keel(a), .29f);
-                Panel(a,b,c,d,Ivory);
-                Panel(d,c,Keel(b),Keel(a),Wood);
-                Panel(a,b,Vector3.up*11,Vector3.up*11,Deck);
+                Vector3 c = Inset(b,.91f,6), d = Inset(a,.91f,6);
+                Panel(d,c,Inset(b,.64f,-9),Inset(a,.64f,-9),0x12334E);
+                Panel(a,b,c,d,Red);
+                Vector3 e = Inset(a,.81f,a.y), f = Inset(b,.81f,b.y);
+                Panel(a,b,f,e,0xEFA457);
+                Vector3 g = Inset(a,.76f,12), h = Inset(b,.76f,12);
+                Panel(e,f,h,g,Wood);
+                // Darken the recess at the foot of the rail.
+                Panel(g,h,Vector3.up*12,Vector3.up*12,Deck);
+                colors[colors.Count-4] = colors[colors.Count-3] = new Color32(116,55,36,0);
             }
-            Panel(new(-2,10,4), new(2,10,4), new(1,115,4), new(-1,115,4), Wood);
-            Panel(new(0,10,2), new(0,10,6), new(0,115,5), new(0,115,3), Wood);
+            void Timber(float x, float z, float bottom, float top, int tint)
+            {
+                Vector3 a = new(-x,bottom,z), b = new(x,bottom,z);
+                Vector3 rise = Vector3.up*(top-bottom), depth = Vector3.forward*7;
+                Panel(a,b,b+rise,a+rise,tint);
+                Panel(a+depth,b+depth,b+depth+rise,a+depth+rise,tint);
+                Panel(a,a+depth,a+depth+rise,a+rise,tint);
+                Panel(b,b+depth,b+depth+rise,b+rise,tint);
+                Panel(a+rise,b+rise,b+depth+rise,a+depth+rise,0xFFBE62);
+            }
+            Timber(19,-42,12,19,Wood);
+            Timber(21,-18,12,19,Wood);
+            Timber(3,1,12,124,Wood);
             for (int sign = -1; sign <= 1; sign += 2)
-                Panel(new(19*sign,1,-14), new(37*sign,1,-58), new(43*sign,1,-102),
-                      new(27*sign,1,-58), 0xC4F8F1, 255);
-            // Curved mainsail, two red bands and a smaller cream jib.
+            {
+                Panel(new(25*sign,1,8),new(38*sign,1,-49),new(30*sign,1,-60),
+                      new(22*sign,1,-19),0xA7E7EA,255);
+                Panel(new(38*sign,1,-49),new(43*sign,1,-102),new(30*sign,1,-60),
+                      new(30*sign,1,-60),0xC4F8F1,255);
+            }
+
+            // The boom swings off the centreline. Bow both sails out of their
+            // mast planes so their colours still cover pixels at the zenith.
             for (int side = -1; side <= 1; side += 2)
             {
-                float span = side < 0 ? 58 : 49;
-                Vector3 Sail(float u, float v) => new(
-                    (1-v)*(u*(side < 0 ? 27 : -16) + 13*Mathf.Sin(u*Mathf.PI)),
-                    24 + v*(side < 0 ? 84 : 58) + u*4*(1-v), 4 + side*(4 + span*u*(1-v)));
-                for (int j = 0; j < 5; j++)
-                for (int i = 0; i < 4; i++)
+                bool main = side < 0;
+                Vector3 Sail(float u, float v)
                 {
-                    float u = i*.25f, v = j*.2f;
-                    Panel(Sail(u,v), Sail(u+.25f,v), Sail(u+.25f,v+.2f), Sail(u,v+.2f),
-                        side < 0 && (j == 1 || j == 4) ? Red : Ivory, 100);
+                    float span = 1 - v;
+                    float belly = 4*u*(1-u)*(1+.28f*Mathf.Sin(v*Mathf.PI));
+                    return new Vector3(
+                        main ? (56*span - 5*v)*u + (21 - 14*v)*belly : -span*(12*u + 30*belly),
+                        31 + v*(main ? 80 : 63) + u*(main ? 6 - 18*v : -5*span),
+                        main ? -(50 - 17*v)*u + 9*belly*span : 8 + span*60*u);
+                }
+                for (int j = 0; j < 5; j++)
+                for (int i = 0; i < 6; i++)
+                {
+                    float u = i/6f, next = (i+1)/6f, v = j*.2f;
+                    bool stripe = main ? j == 1 || j == 3 : j == 0;
+                    int tint = stripe ? Red : Ivory;
+                    Panel(Sail(u,v), Sail(next,v), Sail(next,v+.2f), Sail(u,v+.2f),tint,100);
                 }
             }
-            Panel(new(0,115,4),new(0,104,4),new(8,111,-22),new(8,111,-22),Red);
+            Panel(new(0,124,4),new(0,110,4),new(-18,119,-26),new(-18,119,-26),Red);
             var mesh = new Mesh { name = "Striped harbor cutter" };
             mesh.SetVertices(vertices); mesh.SetColors(colors); mesh.SetTriangles(indices,0);
             return mesh;
