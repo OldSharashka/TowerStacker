@@ -57,7 +57,9 @@ Shader "Tower/Coastal Water"
                 // Transient geometry uses UV0 for crest tint and opacity.
                 if (i.bank.w > 1.5)
                 {
-                    half3 spray = lerp(half3(.26,.74,.76),half3(1,.98,.82),i.ribbon.x);
+                    // Keep a bright foam lip above a translucent blue-green sheet.
+                    half foam = smoothstep(.49,.78,i.ribbon.x);
+                    half3 spray = lerp(half3(.22,.79,.86),half3(1,1,.94),foam);
                     return half4(spray,i.ribbon.y*smoothstep(0,.10,facing));
                 }
                 // Joined sections share the centre and both edges.
@@ -101,7 +103,9 @@ Shader "Tower/Coastal Water"
                 offset += .16*sin(dot(bankDir,float3(6,-4,5))+.68*t)
                         + .085*sin(dot(bankDir,float3(-7,8,4))-.43*t);
                 float cycle = 3*frac(t/3+offset);
-                float activeWash = smoothstep(.90,1.4,t-i.ribbon.w)*(1-.85*inlet)*(1-pocket);
+                // At an open tip the new strip meets the existing wash.
+                float landing = smoothstep(0,1,min(i.ribbon.x,i.ribbon.z));
+                float activeWash = lerp(1,smoothstep(.90,1.4,t-i.ribbon.w),landing)*(1-.85*inlet)*(1-pocket);
                 float opening = smoothstep(.40,.84,cycle)*(1-smoothstep(1.52,2.20,cycle));
                 float travel = smoothstep(.40,2.23,cycle);
                 float split = activeWash*opening*gapMask;
@@ -115,15 +119,18 @@ Shader "Tower/Coastal Water"
                 float push = travel*split;
                 float edge = 1-smoothstep(.005,.148*stretch+aa+glint+.17*push,d);
                 float shelf = 1-smoothstep(.05+.09*pocket,min(.98,depth+aa+.34*push),d);
-                float arrival = saturate((t-i.ribbon.w)/.93);
-                float settle = (1-smoothstep(.0,1,arrival))*(1-smoothstep(.06,.36,abs(d-.75*arrival)));
-                float light = saturate((.285+.115*pool+.069*spread+.105*pocket)*shelf+(.225+.10*pool+.04*spread)*edge+.22*settle);
+                float age = t-i.ribbon.w;
+                float arrival = saturate(age/.93);
+                float settle = landing*(1-smoothstep(.0,1,arrival))*(1-smoothstep(.06,.36,abs(d-.75*arrival)));
+                float flash = landing*smoothstep(0,.045,age) * (1-smoothstep(.055,.27,age));
+                float light = saturate((.285+.115*pool+.069*spread+.105*pocket)*shelf+(.225+.10*pool+.04*spread)*edge+.22*settle*step(0,age)+.26*flash*shelf);
                 float outer = smoothstep(center-aa,center+aa,d);
                 light = (light+(.06+.14*outer)*split*shelf)*(1-.97*gap);
                 half3 tint = lerp(half3(.22,.65,.59),half3(.98,.91,.72),edge);
 
                 // A submerged skirt on the camera-facing side suggests the wall
                 // continuing below the surface. Keep the outer edge soft.
+                tint = lerp(tint,half3(.90,1,.96),.65*flash);
                 float front = saturate(dot(viewDir,normalize(i.bank.xyz))*sign(i.ribbon.y));
                 float shade = (.14+.39*front)*(1-smoothstep(.48+.12*front+.11*spread,.87+.095*spread,d));
                 shade += .095*gap;
@@ -132,10 +139,10 @@ Shader "Tower/Coastal Water"
                 // Keep the one-shot placement wave separate from the slower wash.
                 float phase = saturate((t-i.ribbon.w-.035-.085*pool)/.81);
                 float wave = .11+(.71+.15*pool)*phase*(1.75-.75*phase);
-                float width = lerp(.106,.012,phase);
+                float width = lerp(.106,.012,phase)*lerp(.35,1,landing);
                 float ring = 1-smoothstep(width-aa,width+aa,abs(d-wave));
                 ring *= smoothstep(0,.09,phase)*(1-smoothstep(.30,1,phase))*(1-.74*inlet);
-                ring *= saturate(width/aa)*(.35+.39*pool);
+                ring *= landing*saturate(width/aa)*(.35+.39*pool);
                 alpha = ring+alpha*(1-ring);
                 tint = lerp(tint,half3(.84,.98,.86),ring/max(.001,alpha));
                 alpha *= smoothstep(0,.14,facing)*(1-smoothstep(.92,1,d));

@@ -400,6 +400,8 @@ namespace Tower.Unity.View
         public void WriteWaterline(CoastalWater water)
         {
             foreach (var e in coast)
+                water.CountImpactEnds(e.a,e.b,e.birth);
+            foreach (var e in coast)
                 water.AddSegment(e.a,e.b,e.birth,e.mask,e.outward,e.drop,offsets[e.ka],offsets[e.kb]);
         }
 
